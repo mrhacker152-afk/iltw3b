@@ -25,21 +25,19 @@ import { toast } from 'sonner'
 import dynamic from 'next/dynamic'
 import { storageGet, storageSet, storageRemove, safeJsonParse } from '@/lib/safeStorage'
 import { useUrlTab } from '@/hooks/useUrlTab'
+import { clubToday, clubYear } from '@/lib/clubDate'
 
 const loadingCard = () => <p className="text-gray-400 p-4">Loading...</p>
 
-const clubToday = () => {
-  try { return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) }
-  catch (e) { return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10) }
-}
 const SubscriptionManager = dynamic(() => import('@/components/SubscriptionManager'), { ssr: false, loading: loadingCard })
 const ScorecardTool = dynamic(() => import('@/components/ScorecardTool'), { ssr: false, loading: loadingCard })
 const RpExportTool = dynamic(() => import('@/components/RpExportTool'), { ssr: false, loading: loadingCard })
 const ExemptionCenter = dynamic(() => import('@/components/ExemptionCenter'), { ssr: false, loading: loadingCard })
 const MemberManager = dynamic(() => import('@/components/MemberManager'), { ssr: false, loading: loadingCard })
 const ScorecardReviews = dynamic(() => import('@/components/ScorecardReviews'), { ssr: false, loading: loadingCard })
+const MemberRoadPoints = dynamic(() => import('@/components/MemberRoadPoints'), { ssr: false, loading: loadingCard })
 
-const LOGO_URL = 'https://customer-assets.emergentagent.com/job_9bab05d4-0d45-4f8d-a396-cf0659408542/artifacts/lv5k959m_Ilt%20logo.png'
+const LOGO_URL = '/iltmc-logo.png'
 
 // Login Component
 function LoginForm({ onLogin }) {
@@ -135,6 +133,7 @@ const ADMIN_MENU_ITEMS = [
   { id: 'km', label: 'Kilometers', icon: TrendingUp },
   { id: 'attendance', label: 'Attendance', icon: CheckCircle },
   { id: 'roadpoints', label: 'Road Points', icon: Award },
+  { id: 'memberroadpoints', label: 'Member Road Points', icon: ClipboardCheck },
   { id: 'exemptions', label: 'Exemptions', icon: ShieldCheck },
   { id: 'subscriptions', label: 'Subscriptions', icon: Wallet },
   { id: 'events', label: 'Events', icon: Calendar },
@@ -1723,6 +1722,42 @@ function ApplicationsTab({ token }) {
 // Backup downloads (super admin only - the API also enforces this)
 function DownloadsCard({ token }) {
   const [busy, setBusy] = useState('')
+  const [copied, setCopied] = useState('')
+  const [origin, setOrigin] = useState('')
+
+  useEffect(() => { setOrigin(window.location.origin) }, [])
+
+  const shareLinks = [
+    { kind: 'deploy', label: 'VPS Deploy Package (ready to run)', path: '/api/download/deploy' },
+    { kind: 'package', label: 'Website + Database (ZIP)', path: '/api/download/package' },
+    { kind: 'database', label: 'Database export (JSON)', path: '/api/download/database' },
+  ]
+
+  const copyLink = async (kind, url) => {
+    let ok = false
+    try {
+      await navigator.clipboard.writeText(url)
+      ok = true
+    } catch {
+      try {
+        const ta = document.createElement('textarea')
+        ta.value = url
+        ta.setAttribute('readonly', '')
+        ta.style.position = 'fixed'
+        ta.style.opacity = '0'
+        document.body.appendChild(ta)
+        ta.select()
+        ok = document.execCommand('copy')
+        document.body.removeChild(ta)
+      } catch { ok = false }
+    }
+    if (ok) {
+      setCopied(kind)
+      setTimeout(() => setCopied(c => (c === kind ? '' : c)), 2000)
+    } else {
+      toast.error('Could not copy link — select the link text and copy it')
+    }
+  }
 
   const download = async (kind, fallbackName) => {
     setBusy(kind)
@@ -1751,16 +1786,41 @@ function DownloadsCard({ token }) {
         <CardTitle className="text-lg flex items-center gap-2"><Download size={18} className="text-red-500" /> Backups &amp; Downloads</CardTitle>
         <CardDescription>Only visible to the super admin. Every ZIP contains a fresh database snapshot in database_export/, the uploaded documents in uploads/, an .env.example template and VPS deploy scripts (deploy/restore-database.mjs, deploy/start.sh, deploy/iltmc.service, VPS_DEPLOY_README.txt). The VPS Deploy Package is ready to upload and run on your server (built server, or full source if the site is not built); the Website ZIP contains the full source code without node_modules or .env secrets. The database export is a complete restorable backup (all collections, _id, passwords and dates). These files contain private data - keep them safe.</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-col sm:flex-row flex-wrap gap-3">
-        <Button variant="outline" className="border-zinc-700" disabled={!!busy} onClick={() => download('deploy', 'iltmc-vps-deploy.zip')}>
-          <Download size={16} className="mr-2" /> {busy === 'deploy' ? 'Preparing ZIP...' : 'Download VPS Deploy Package (ready to run)'}
-        </Button>
-        <Button variant="outline" className="border-zinc-700" disabled={!!busy} onClick={() => download('package', 'iltmc-website.zip')}>
-          <Download size={16} className="mr-2" /> {busy === 'package' ? 'Preparing ZIP...' : 'Download Website + Database (ZIP)'}
-        </Button>
-        <Button variant="outline" className="border-zinc-700" disabled={!!busy} onClick={() => download('database', 'iltmc-database-export.json')}>
-          <Download size={16} className="mr-2" /> {busy === 'database' ? 'Exporting...' : 'Download Database (JSON)'}
-        </Button>
+      <CardContent className="space-y-5">
+        <div className="flex flex-col sm:flex-row flex-wrap gap-3">
+          <Button variant="outline" className="border-zinc-700" disabled={!!busy} onClick={() => download('deploy', 'iltmc-vps-deploy.zip')}>
+            <Download size={16} className="mr-2" /> {busy === 'deploy' ? 'Preparing ZIP...' : 'Download VPS Deploy Package (ready to run)'}
+          </Button>
+          <Button variant="outline" className="border-zinc-700" disabled={!!busy} onClick={() => download('package', 'iltmc-website.zip')}>
+            <Download size={16} className="mr-2" /> {busy === 'package' ? 'Preparing ZIP...' : 'Download Website + Database (ZIP)'}
+          </Button>
+          <Button variant="outline" className="border-zinc-700" disabled={!!busy} onClick={() => download('database', 'iltmc-database-export.json')}>
+            <Download size={16} className="mr-2" /> {busy === 'database' ? 'Exporting...' : 'Download Database (JSON)'}
+          </Button>
+        </div>
+        <div className="rounded-lg border border-zinc-800 bg-zinc-950/50 p-4 space-y-3">
+          <div>
+            <p className="text-sm font-medium text-zinc-200 flex items-center gap-2"><Link size={14} className="text-red-500" /> Shareable download links</p>
+            <p className="text-xs text-zinc-400 mt-1">Open or paste a link in any browser to download straight away - it carries your admin sign-in and builds a fresh bundle from the current website code and live database. Anyone with the link can download until it expires (7 days), so share it only with people who should have access.</p>
+          </div>
+          <ul className="space-y-2">
+            {shareLinks.map((l) => {
+              const url = `${origin}${l.path}?token=${encodeURIComponent(token)}`
+              return (
+                <li key={l.kind} className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-zinc-300">{l.label}</p>
+                    <code className="block text-xs text-zinc-300 break-all" title={url}>{origin ? url : l.path}</code>
+                  </div>
+                  <Button size="sm" variant="outline" className="border-zinc-700 shrink-0" disabled={!origin} onClick={() => copyLink(l.kind, url)}>
+                    {copied === l.kind ? <ClipboardCheck size={14} className="mr-1.5 text-green-500" /> : <Link size={14} className="mr-1.5" />}
+                    {copied === l.kind ? 'Copied' : 'Copy link'}
+                  </Button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
       </CardContent>
     </Card>
   )
@@ -1780,7 +1840,7 @@ function WeekendRidesTab({ token }) {
   const [attIds, setAttIds] = useState([])
   const [attSaving, setAttSaving] = useState(false)
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
-  const today = new Date().toISOString().slice(0, 10)
+  const today = clubToday()
 
   const openAttendance = (r) => {
     setAttRide(r)
@@ -2094,7 +2154,7 @@ function ManualPointsCard({ token }) {
 // Bulk Rank Points import (master list or individual member RP sheets)
 function RpImportTab({ token }) {
   const [mode, setMode] = useState('master')
-  const [year, setYear] = useState(String(new Date().getFullYear()))
+  const [year, setYear] = useState(String(clubYear()))
   const [files, setFiles] = useState([])
   const [rows, setRows] = useState([])
   const [members, setMembers] = useState([])
@@ -2352,7 +2412,7 @@ function SessionsAttendance({ token }) {
   const [type, setType] = useState('sunday_ride')
   const [show, setShow] = useState(false)
   const [editing, setEditing] = useState(null)
-  const [form, setForm] = useState({ title: '', date: new Date().toISOString().slice(0, 10), notes: '' })
+  const [form, setForm] = useState({ title: '', date: clubToday(), notes: '' })
   const [selected, setSelected] = useState([])
   const [saving, setSaving] = useState(false)
   const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
@@ -2367,7 +2427,7 @@ function SessionsAttendance({ token }) {
     fetch('/api/admin/members', { headers: H }).then((r) => r.json()).then((d) => setMembers(Array.isArray(d) ? d.filter((m) => !m.status || ['active', 'veteran'].includes(m.status)) : [])).catch(() => {})
   }, [])
 
-  const openNew = () => { setEditing(null); setForm({ title: typeLabel[type], date: new Date().toISOString().slice(0, 10), notes: '' }); setSelected([]); setShow(true) }
+  const openNew = () => { setEditing(null); setForm({ title: typeLabel[type], date: clubToday(), notes: '' }); setSelected([]); setShow(true) }
   const openEdit = (x) => { setEditing(x); setForm({ title: x.title, date: x.date, notes: x.notes || '' }); setSelected(x.attendeeIds || []); setShow(true) }
 
   const save = async () => {
@@ -2432,7 +2492,7 @@ function SessionsAttendance({ token }) {
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div><Label>Title</Label><Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className="bg-zinc-800 border-zinc-700 mt-1" /></div>
-              <div><Label>Date</Label><Input type="date" max={new Date().toISOString().slice(0, 10)} disabled={!!editing} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="bg-zinc-800 border-zinc-700 mt-1" /></div>
+              <div><Label>Date</Label><Input type="date" max={clubToday()} disabled={!!editing} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} className="bg-zinc-800 border-zinc-700 mt-1" /></div>
             </div>
             <div><Label>Notes (optional)</Label><Input value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="bg-zinc-800 border-zinc-700 mt-1" /></div>
             <div><Label>Who attended?</Label><MemberPicker members={members} selected={selected} setSelected={setSelected} /></div>
@@ -2466,7 +2526,7 @@ function RoadPointsTab({ token }) {
   const [view, setView] = useState('rules')
   const [cats, setCats] = useState([])
   const [awards, setAwards] = useState([])
-  const [year, setYear] = useState(String(new Date().getFullYear()))
+  const [year, setYear] = useState(String(clubYear()))
   const [report, setReport] = useState(null)
   const [picked, setPicked] = useState({})
   const [busy, setBusy] = useState(false)
@@ -4779,6 +4839,7 @@ export default function AdminPage() {
       case 'attendance': return <AttendanceTab token={token} />
       case 'events': return <EventsTab token={token} />
       case 'roadpoints': return <RoadPointsTab token={token} />
+      case 'memberroadpoints': return <MemberRoadPoints token={token} />
       case 'subscriptions': return <SubscriptionManager token={token} isAdmin />
       case 'exemptions': return <ExemptionCenter token={token} mode="admin" />
       case 'gallery': return <GalleryTab token={token} />
@@ -4805,7 +4866,7 @@ export default function AdminPage() {
         clearing={clearing}
       />
       {/* Mobile top bar */}
-      <header className="md:hidden sticky top-0 z-30 bg-zinc-950 border-b border-zinc-800 flex items-center justify-between px-4 py-3">
+      <header className="md:hidden bg-zinc-950 border-b border-zinc-800 flex items-center justify-between px-4 py-3">
         <button
           type="button"
           onClick={() => setMobileOpen(true)}

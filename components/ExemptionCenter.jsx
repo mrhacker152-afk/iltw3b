@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { clubToday } from '@/lib/clubDate'
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const ROLE_LABELS = { admin: 'Admin', president: 'President', vice_president: 'Vice President', secretary: 'Secretary' }
@@ -251,7 +252,7 @@ function MemberRequestView({ token, onChanged }) {
   const [toMonth, setToMonth] = useState('')
   const [joiningDate, setJoiningDate] = useState('')
   const [note, setNote] = useState('')
-  const todayDate = new Date().toISOString().slice(0, 10)
+  const todayDate = clubToday()
   const [submitting, setSubmitting] = useState(false)
 
   const load = useCallback(async (soft = false) => {

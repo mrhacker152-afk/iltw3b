@@ -19,6 +19,7 @@ import {
   calcScorecard, sanitizeHistoricalModes, isHistoricalScorecardYear, HISTORICAL_EVENT_RULES,
   isAttendanceBlockKey, ATTENDANCE_BLOCK_RULES,
 } from '@/lib/scorecardPolicy'
+import { clubDateStr, clubToday, clubYear } from '@/lib/clubDate'
 
 // MongoDB connection
 let client
@@ -327,7 +328,7 @@ function extractYearBlocks(rows) {
 function pickYearBlock(blocks, wantedYear) {
   if (!blocks.length) return null
   if (wantedYear) return blocks.find(b => String(b.startYear) === String(wantedYear)) || null
-  const y = new Date().getFullYear()
+  const y = clubYear()
   return blocks.find(b => b.startYear <= y && y <= b.endYear) || blocks[blocks.length - 1]
 }
 
@@ -537,13 +538,8 @@ async function removeRoadAward(db, award, adminId) {
 function isValidDateStr(d) {
   return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(new Date(d + 'T00:00:00Z').getTime())
 }
-const CLUB_TIME_ZONE = 'Asia/Kolkata'
 function todayStr(date = new Date()) {
-  try {
-    return date.toLocaleDateString('en-CA', { timeZone: CLUB_TIME_ZONE })
-  } catch (e) {
-    return new Date(date.getTime() + 330 * 60000).toISOString().slice(0, 10)
-  }
+  return clubDateStr(date)
 }
 
 // ==================== YEARLY SCORECARD (counts + kilometres -> points per ride year) ====================
@@ -715,7 +711,7 @@ async function buildBulkWorkbook(db, members) {
   const wb = XLSX.utils.book_new()
 
   const master = [['Name', 'Total Accumulated RP', 'Rank', 'Road Name', 'Position', 'Chapter', 'Type', 'Status', 'Year']]
-  const year = new Date().getFullYear()
+  const year = clubYear()
   for (const m of [...members].sort((x, y) => String(x.name).localeCompare(String(y.name)))) {
     master.push([m.name, typeof m.rankPoints === 'number' ? m.rankPoints : 0, m.rank || '', m.roadName || '', m.position || '', m.chapter || '', m.memberType === 'member' ? 'Member' : 'Prospect', m.status || '', year])
   }
@@ -881,7 +877,7 @@ async function exemptionYearMap(db, memberIds) {
   const ids = (memberIds || []).filter(Boolean)
   if (!ids.length) return map
   const exs = await db.collection('subscription_exemptions').find({ memberId: { $in: ids }, status: 'approved' }).toArray()
-  const thisYear = new Date().getFullYear()
+  const thisYear = clubYear()
   for (const e of exs) {
     const a = Number(String(e.fromMonth || '').slice(0, 4))
     if (!Number.isFinite(a) || !a) continue
@@ -917,7 +913,7 @@ async function applyExemptionNegatives(db, memberId, adminId) {
   }
 }
 async function syncExemptionAward(db, member, exemption, adminId) {
-  const thisYear = new Date().getFullYear()
+  const thisYear = clubYear()
   const startYear = Number(String(exemption.fromMonth || '').slice(0, 4))
   if (!Number.isFinite(startYear)) return
   const endYear = exemption.toMonth && Number(String(exemption.toMonth).slice(0, 4)) < thisYear
@@ -1020,7 +1016,7 @@ async function subTrackedMembers(db) {
 }
 // Members who need a penalty or demotion for the current riding year
 async function subPenaltyRows(db, settings) {
-  const year = new Date().getFullYear()
+  const year = clubYear()
   const members = await subTrackedMembers(db)
   const ids = members.map(m => m.id)
   const { pays, exs } = await loadSubData(db, ids)
@@ -1508,7 +1504,7 @@ async function handleRoute(request, { params }) {
         totalRides,
         totalEvents,
         totalDistance: totalDistance[0]?.total || 0,
-        yearsActive: new Date().getFullYear() - 2013
+        yearsActive: clubYear() - 2013
       }))
     }
 
@@ -3375,7 +3371,7 @@ async function handleRoute(request, { params }) {
         // Return default content
         return handleCORS(NextResponse.json({
           branding: {
-            logo: 'https://customer-assets.emergentagent.com/job_9bab05d4-0d45-4f8d-a396-cf0659408542/artifacts/lv5k959m_Ilt%20logo.png',
+            logo: '/iltmc-logo.png',
             clubName: 'ILTMC',
             clubFullName: 'Intrepidus Leones Tripura Motorcycle Club',
             tagline: 'Est. 2013',
@@ -3699,6 +3695,142 @@ async function handleRoute(request, { params }) {
       await db.collection('document_vault').deleteOne({ id: doc.id })
       await db.collection('document_vault_removed').insertOne({ sourceId: doc.sourceId, docType: doc.docType, removedAt: new Date(), removedBy: user.id })
       return handleCORS(NextResponse.json({ message: 'Document deleted' }))
+    }
+
+    // ==================== ADMIN: MEMBER ROAD POINTS (every member's RP and all submitted records, editable) ====================
+    if (route === '/admin/member-road-points' || route.startsWith('/admin/member-road-points/')) {
+      const user = await authenticateRequest(request)
+      if (!user || !['super_admin', 'admin'].includes(user.role)) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const bad = (msg, status = 400) => handleCORS(NextResponse.json({ error: msg }, { status }))
+      const part = (i) => decodeURIComponent(path[i] || '')
+
+      if (route === '/admin/member-road-points' && method === 'GET') {
+        const members = await scorecardMembers(db)
+        const ids = members.map(m => m.id)
+        const [cards, subs, kms, claims, awards, exs] = await Promise.all([
+          db.collection('rp_scorecards').aggregate([{ $match: { memberId: { $in: ids } } }, { $group: { _id: '$memberId', years: { $sum: 1 }, total: { $sum: '$total' }, last: { $max: '$year' } } }]).toArray(),
+          db.collection('scorecard_submissions').aggregate([{ $match: { memberId: { $in: ids } } }, { $group: { _id: '$memberId', total: { $sum: 1 }, pending: { $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } } } }]).toArray(),
+          db.collection('km_entries').aggregate([{ $match: { memberId: { $in: ids } } }, { $group: { _id: '$memberId', total: { $sum: 1 }, pending: { $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } }, km: { $sum: { $cond: [{ $eq: ['$status', 'approved'] }, '$km', 0] } } } }]).toArray(),
+          db.collection('subscription_claims').aggregate([{ $match: { memberId: { $in: ids } } }, { $group: { _id: '$memberId', total: { $sum: 1 }, pending: { $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } } } }]).toArray(),
+          db.collection('rp_awards').aggregate([{ $match: { memberId: { $in: ids } } }, { $group: { _id: '$memberId', total: { $sum: 1 }, points: { $sum: '$points' } } }]).toArray(),
+          db.collection('subscription_exemptions').aggregate([{ $match: { memberId: { $in: ids } } }, { $group: { _id: '$memberId', total: { $sum: 1 }, pending: { $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } } } }]).toArray(),
+        ])
+        const byId = (rows) => Object.fromEntries(rows.map(({ _id, ...r }) => [_id, r]))
+        const cardM = byId(cards), subM = byId(subs), kmM = byId(kms), claimM = byId(claims), awardM = byId(awards), exM = byId(exs)
+        const rows = members.map(m => {
+          const c = cardM[m.id] || {}, s = subM[m.id] || {}, k = kmM[m.id] || {}, cl = claimM[m.id] || {}, aw = awardM[m.id] || {}, ex = exM[m.id] || {}
+          return {
+            id: m.id, name: m.name || '', roadName: m.roadName || '', position: m.position || '', rank: m.rank || '',
+            rankPoints: typeof m.rankPoints === 'number' ? m.rankPoints : 0,
+            years: c.years || 0, scorecardTotal: round5(c.total || 0), lastYear: c.last || null,
+            submissions: s.total || 0, pendingSubmissions: s.pending || 0,
+            kmEntries: k.total || 0, pendingKm: k.pending || 0, approvedKm: Math.round((k.km || 0) * 10) / 10,
+            claims: cl.total || 0, pendingClaims: cl.pending || 0,
+            awards: aw.total || 0, awardPoints: round5(aw.points || 0),
+            exemptions: ex.total || 0, pendingExemptions: ex.pending || 0,
+            pendingTotal: (s.pending || 0) + (k.pending || 0) + (cl.pending || 0) + (ex.pending || 0),
+            recordsTotal: (c.years || 0) + (s.total || 0) + (k.total || 0) + (cl.total || 0) + (aw.total || 0) + (ex.total || 0),
+          }
+        }).sort((a, b) => b.rankPoints - a.rankPoints || a.name.localeCompare(b.name))
+        return handleCORS(NextResponse.json({
+          members: rows, rules: await getScorecardRules(db), historicalRules: HISTORICAL_EVENT_RULES,
+          summary: {
+            members: rows.length,
+            totalRP: round5(rows.reduce((sum, r) => sum + r.rankPoints, 0)),
+            records: rows.reduce((sum, r) => sum + r.recordsTotal, 0),
+            pending: rows.reduce((sum, r) => sum + r.pendingTotal, 0),
+          },
+        }))
+      }
+
+      // One member: totals plus every record they submitted (scorecards, km, claims, exemptions, awards, history)
+      if (path[2] && !path[3] && method === 'GET') {
+        const member = await db.collection('members').findOne({ id: part(2) })
+        if (!member) return bad('Member not found', 404)
+        const id = member.id
+        const [cards, subs, kms, claims, exs, awards, history, rules, exYears] = await Promise.all([
+          db.collection('rp_scorecards').find({ memberId: id }).sort({ year: -1 }).toArray(),
+          db.collection('scorecard_submissions').find({ memberId: id }).sort({ year: -1 }).toArray(),
+          db.collection('km_entries').find({ memberId: id }).sort({ date: -1, createdAt: -1 }).limit(300).toArray(),
+          db.collection('subscription_claims').find({ memberId: id }).sort({ month: -1, createdAt: -1 }).limit(200).toArray(),
+          db.collection('subscription_exemptions').find({ memberId: id }).sort({ createdAt: -1 }).limit(100).toArray(),
+          db.collection('rp_awards').find({ memberId: id }).sort({ date: -1, createdAt: -1 }).limit(500).toArray(),
+          db.collection('rank_points_history').find({ memberId: id }).sort({ appliedAt: -1 }).limit(200).toArray(),
+          getScorecardRules(db),
+          exemptionYearSet(db, id),
+        ])
+        const clean = (arr) => arr.map(({ _id, ...x }) => x)
+        return handleCORS(NextResponse.json({
+          member: {
+            id, name: member.name || '', roadName: member.roadName || '', position: member.position || '', rank: member.rank || '',
+            rankPoints: typeof member.rankPoints === 'number' ? member.rankPoints : 0,
+            email: member.email || '', phone: member.phone || '',
+          },
+          rules, historicalRules: HISTORICAL_EVENT_RULES, exemptYears: [...exYears],
+          scorecards: clean(cards), submissions: clean(subs), kmEntries: clean(kms), claims: clean(claims),
+          exemptions: clean(exs), awards: clean(awards), history: clean(history),
+        }))
+      }
+
+      // Edit a member's submitted yearly scorecard (recalculates, and updates RP if it was already approved)
+      if (path[3] === 'submissions' && path[4] && method === 'PUT') {
+        const sub = await db.collection('scorecard_submissions').findOne({ id: part(4), memberId: part(2) })
+        if (!sub) return bad('Submission not found', 404)
+        const member = await db.collection('members').findOne({ id: sub.memberId })
+        if (!member) return bad('Member not found', 404)
+        const year = Number(sub.year)
+        if (!year || year < MIN_RIDE_YEAR || year > 2100) return bad(`Choose a valid ride year (${MIN_RIDE_YEAR} onwards)`)
+        const b = await request.json().catch(() => ({}))
+        const rules = await getScorecardRules(db)
+        const input = normalizeScorecardInput(rules, year, b.counts, b.km, b.modes)
+        const exempt = (await exemptionYearSet(db, member.id)).has(year)
+        const calc = calcScorecard(rules, input.counts, input.km, year, exempt, input.historical ? input.modes : undefined)
+        let applied = null
+        if (sub.status === 'approved') applied = await applyScorecard(db, member, year, b.counts, b.km, user.id, rules, b.modes)
+        const set = {
+          counts: input.counts, km: input.km, total: calc.total,
+          partsA: calc.partsA, partsB: calc.partsB, totalA: calc.totalA, totalB: calc.totalB, exempted: exempt,
+          updatedAt: new Date(), updatedBy: user.id, updatedByName: user.name || 'Admin',
+        }
+        if (input.historical) set.modes = input.modes
+        await db.collection('scorecard_submissions').updateOne({ id: sub.id }, {
+          $set: set, ...(input.historical ? {} : { $unset: { modes: '' } }),
+        })
+        const updated = await db.collection('scorecard_submissions').findOne({ id: sub.id })
+        const { _id, ...cleanSub } = updated
+        return handleCORS(NextResponse.json({
+          message: `${year} record updated${applied ? ` — member total now ${applied.rankPoints} RP` : ''}${sub.status === 'pending' ? ' (still waiting for approval)' : ''}`,
+          submission: cleanSub, rankPoints: applied ? applied.rankPoints : undefined, rank: applied ? applied.rank : undefined, delta: applied ? applied.delta : 0,
+        }))
+      }
+
+      // Edit a pending club subscription payment claim
+      if (path[3] === 'claims' && path[4] && method === 'PUT') {
+        const cl = await db.collection('subscription_claims').findOne({ id: part(4), memberId: part(2) })
+        if (!cl) return bad('Payment request not found', 404)
+        if (cl.status !== 'pending') return bad('Only pending payment requests can be edited')
+        const b = await request.json().catch(() => ({}))
+        const month = String(b.month ?? cl.month).slice(0, 7)
+        if (!isMonthStr(month)) return bad('Choose a valid month')
+        const utr = String(b.utr ?? cl.utr ?? '').trim().toUpperCase()
+        if (!/^[A-Z0-9-]{6,30}$/.test(utr)) return bad('Enter a valid UTR / transaction ID (6-30 letters or digits)')
+        const paidOn = b.paidOn ? String(b.paidOn).slice(0, 10) : String(cl.paidOn || '').slice(0, 10)
+        if (!isValidDateStr(paidOn)) return bad('Enter a valid payment date')
+        if (paidOn > todayStr()) return bad('Payment date cannot be in the future')
+        const amount = b.amount !== undefined && b.amount !== '' ? Math.max(0, Number(b.amount) || 0) : (Number(cl.amount) || 0)
+        const dupUtr = await db.collection('subscription_claims').findOne({ id: { $ne: cl.id }, utr, memberId: { $ne: cl.memberId }, status: { $in: ['pending', 'approved'] } })
+        if (dupUtr) return bad('This UTR ID is already used for another payment', 409)
+        const dupMonth = await db.collection('subscription_claims').findOne({ id: { $ne: cl.id }, memberId: cl.memberId, month, status: 'pending' })
+        if (dupMonth) return bad(`${month} already has another waiting payment request`, 409)
+        await db.collection('subscription_claims').updateOne({ id: cl.id }, {
+          $set: { month, utr, paidOn, amount, note: b.note !== undefined ? String(b.note).slice(0, 200) : (cl.note || ''), updatedAt: new Date(), updatedBy: user.id, updatedByName: user.name || 'Admin' },
+        })
+        const updated = await db.collection('subscription_claims').findOne({ id: cl.id })
+        const { _id, ...cleanClaim } = updated
+        return handleCORS(NextResponse.json({ message: `Payment request for ${month} updated`, claim: cleanClaim }))
+      }
+
+      return bad('Not found', 404)
     }
 
     // ==================== MANUAL KILOMETERS ====================
@@ -4530,7 +4662,7 @@ async function handleRoute(request, { params }) {
 
       // --- year-end penalty report ---
       if (route === '/admin/rp/penalty-report' && method === 'GET') {
-        const year = parseInt(new URL(request.url).searchParams.get('year')) || new Date().getFullYear()
+        const year = parseInt(new URL(request.url).searchParams.get('year')) || clubYear()
         const cats = (await db.collection('rp_categories').find({ penalty: { $lt: 0 } }).toArray())
         const members = await db.collection('members').find({ memberType: 'member', status: { $in: ['active', 'veteran'] } }).project({ id: 1, name: 1, roadName: 1 }).sort({ name: 1 }).toArray()
         const awards = await db.collection('rp_awards').find({ rideYear: year }).project({ memberId: 1, categoryKey: 1, kind: 1 }).toArray()
@@ -4550,7 +4682,7 @@ async function handleRoute(request, { params }) {
       }
       if (route === '/admin/rp/penalty-apply' && method === 'POST') {
         const b = await request.json()
-        const year = parseInt(b.year) || new Date().getFullYear()
+        const year = parseInt(b.year) || clubYear()
         let applied = 0
         for (const it of (Array.isArray(b.items) ? b.items.slice(0, 1000) : [])) {
           const cat = await categoryByKey(it.categoryKey)
@@ -4601,7 +4733,7 @@ async function handleRoute(request, { params }) {
       if (!user || user.role !== 'member') return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       const me = await db.collection('members').findOne({ accountId: user.id })
       if (!me) return handleCORS(NextResponse.json({ error: 'Profile not found' }, { status: 404 }))
-      const thisYear = new Date().getFullYear()
+      const thisYear = clubYear()
       const year = parseInt(new URL(request.url).searchParams.get('year')) || thisYear
 
       const mine = await db.collection('rp_awards').find({ memberId: me.id }).sort({ date: -1, createdAt: -1 }).toArray()
@@ -4825,7 +4957,7 @@ async function handleRoute(request, { params }) {
       const settings = await getSubSettings(db)
       const { pays, exs } = await loadSubData(db, [me.id])
       const st = subStatus(me, settings, pays[me.id] || [], exs[me.id] || [])
-      const year = parseInt(new URL(request.url).searchParams.get('year')) || new Date().getFullYear()
+      const year = parseInt(new URL(request.url).searchParams.get('year')) || clubYear()
       const award = await db.collection('rp_awards').findOne({ memberId: me.id, categoryKey: 'club_subscription', rideYear: year, kind: 'award' })
       const nextTier = [...SUB_TIERS].reverse().find(t => st.pendingCount < t.min)
       return handleCORS(NextResponse.json({
@@ -4834,7 +4966,7 @@ async function handleRoute(request, { params }) {
         year, dueDay: st.dueDay, monthlyAmount: settings.monthlyAmount || 0, trackFrom: st.startMonth,
         pendingCount: st.pendingCount, overdue: st.overdue, tier: st.tier ? { key: st.tier.key, label: st.tier.label, points: st.tier.points, demote: !!st.tier.demote } : null,
         monthsToNextTier: nextTier ? nextTier.min - st.pendingCount : 0, nextTierLabel: nextTier ? nextTier.label : '',
-        frozen: me.rpFrozenYear === new Date().getFullYear(),
+        frozen: me.rpFrozenYear === clubYear(),
         onTimeAwarded: !!award && award.pointsApplied > 0, grid: subYearGrid(st, year),
         claims: (await db.collection('subscription_claims').find({ memberId: me.id }).sort({ createdAt: -1 }).limit(60).toArray()).map(({ _id, ...c }) => c)
       }))
@@ -4931,7 +5063,7 @@ async function handleRoute(request, { params }) {
         else if (me && pos === 'secretary') actor = { role: 'secretary', id: me.id, name: me.name }
       }
       if (!actor) return handleCORS(NextResponse.json({ error: 'Only admins, the Treasurer, President, Vice President or Secretary can manage subscriptions' }, { status: 403 }))
-      const thisYear = new Date().getFullYear()
+      const thisYear = clubYear()
       const bad = (msg, status = 400) => handleCORS(NextResponse.json({ error: msg }, { status }))
       const badJson = (obj, status = 400) => handleCORS(NextResponse.json(obj, { status }))
       const isApprover = ['admin', 'president', 'vice_president'].includes(actor.role)
@@ -5295,7 +5427,7 @@ async function handleRoute(request, { params }) {
       const me = await db.collection('members').findOne({ accountId: u.id })
       if (!me || (me.approvalStatus && me.approvalStatus !== 'approved')) return handleCORS(NextResponse.json({ error: 'Your membership is not approved yet' }, { status: 403 }))
       const rules = await getScorecardRules(db)
-      const currentYear = new Date().getFullYear()
+      const currentYear = clubYear()
       if (method === 'POST') {
         const b = await request.json()
         const requestedYear = b.year === undefined || b.year === null || b.year === '' ? currentYear : Number(b.year)
@@ -5420,7 +5552,7 @@ async function handleRoute(request, { params }) {
       }
 
       if (route === '/admin/scorecard' && method === 'GET') {
-        const year = parseInt(new URL(request.url).searchParams.get('year')) || new Date().getFullYear()
+        const year = parseInt(new URL(request.url).searchParams.get('year')) || clubYear()
         const rules = await getScorecardRules(db)
         const members = await scorecardMembers(db)
         const cards = await db.collection('rp_scorecards').find({ year, memberId: { $in: members.map(m => m.id) } }).toArray()

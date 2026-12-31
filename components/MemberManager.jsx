@@ -11,6 +11,7 @@ import { MemberDialog } from '@/components/SubscriptionManager'
 import ScorecardTool, { CardDialog } from '@/components/ScorecardTool'
 import { downloadExcel } from '@/components/RpExportTool'
 import { MIN_RIDE_YEAR } from '@/lib/scorecardPolicy'
+import { clubYear } from '@/lib/clubDate'
 import {
   Search, UserCog, Plus, Minus, Calendar, Wallet, ClipboardList, Trophy,
   Save, CheckCircle, RefreshCw, MapPin, Phone, Mail, Award, Users, AlertTriangle,
@@ -197,7 +198,7 @@ export default function MemberManager({ token }) {
             <AttendanceSessionsCard token={token} member={selected} sessions={sessions} onDone={refreshAll} />
           </div>
 
-          <MemberDialog key={`sub-${selected.id}`} H={H} memberId={selected.id} year={new Date().getFullYear()} settings={subSettings} inline onClose={() => {}} />
+          <MemberDialog key={`sub-${selected.id}`} H={H} memberId={selected.id} year={clubYear()} settings={subSettings} inline onClose={() => {}} />
 
           <YearlyScorecardCard token={token} member={selected} onDone={loadMembers} />
 
@@ -430,7 +431,7 @@ function EventPointsCard({ token, member, categories, onDone }) {
   const [km, setKm] = useState('')
   const [busy, setBusy] = useState(false)
   const [yearAwards, setYearAwards] = useState([])
-  const year = new Date().getFullYear()
+  const year = clubYear()
 
   const cat = categories.find((c) => c.key === categoryKey)
   const sel = 'h-10 w-full rounded-md bg-zinc-900 border border-zinc-700 px-3 text-sm text-white'
@@ -588,7 +589,7 @@ function AttendanceSessionsCard({ token, member, sessions, onDone }) {
 
 function YearlyScorecardCard({ token, member, onDone }) {
   const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
-  const currentYear = new Date().getFullYear()
+  const currentYear = clubYear()
   const [year, setYear] = useState(currentYear)
   const [yearText, setYearText] = useState(String(currentYear))
   const [data, setData] = useState(null)

@@ -20,6 +20,7 @@ import { toast } from 'sonner'
 import dynamic from 'next/dynamic'
 import { storageGet, storageSet, storageRemove, safeJsonParse } from '@/lib/safeStorage'
 import { useUrlTab } from '@/hooks/useUrlTab'
+import { clubToday, clubYear } from '@/lib/clubDate'
 
 const loadingCard = () => <p className="text-gray-400 p-4">Loading...</p>
 const SubscriptionManager = dynamic(() => import('@/components/SubscriptionManager'), { ssr: false, loading: loadingCard })
@@ -28,12 +29,8 @@ const MemberScorecard = dynamic(() => import('@/components/MemberScorecard'), { 
 const ScorecardReviews = dynamic(() => import('@/components/ScorecardReviews'), { ssr: false, loading: loadingCard })
 const ExemptionCenter = dynamic(() => import('@/components/ExemptionCenter'), { ssr: false, loading: loadingCard })
 
-const LOGO_URL = 'https://customer-assets.emergentagent.com/job_9bab05d4-0d45-4f8d-a396-cf0659408542/artifacts/lv5k959m_Ilt%20logo.png'
+const LOGO_URL = '/iltmc-logo.png'
 
-const clubToday = () => {
-  try { return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) }
-  catch (e) { return new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10) }
-}
 
 // Resize + compress an image file in the browser (keeps uploads small)
 function compressImage(file, maxWidth = 1200, quality = 0.8) {
@@ -1896,7 +1893,7 @@ function WeekendRidesTab({ token, profile }) {
   const [attIds, setAttIds] = useState([])
   const [attSaving, setAttSaving] = useState(false)
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
-  const today = new Date().toISOString().slice(0, 10)
+  const today = clubToday()
 
   const openAttendance = (r) => {
     setAttRide(r)
@@ -2105,7 +2102,7 @@ function WeekendRidesTab({ token, profile }) {
 
 function RoadPointsTab({ token }) {
   const [data, setData] = useState(null)
-  const [year, setYear] = useState(new Date().getFullYear())
+  const [year, setYear] = useState(clubYear())
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {

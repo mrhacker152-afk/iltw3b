@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { clubToday, clubYear } from '@/lib/clubDate'
 
 const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const COLOR = {
@@ -22,12 +23,11 @@ const STATUS = {
   approved: ['bg-green-700', 'Approved'],
   rejected: ['bg-zinc-700', 'Rejected'],
 }
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => clubToday()
 
 export default function ClubSubscriptionTab({ token }) {
   const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
-  const now = new Date()
-  const [year, setYear] = useState(now.getFullYear())
+  const [year, setYear] = useState(clubYear())
   const [d, setD] = useState(null)
   const [loading, setLoading] = useState(true)
   const [sel, setSel] = useState([])
@@ -51,8 +51,8 @@ export default function ClubSubscriptionTab({ token }) {
   const claimsForYear = (d?.claims || []).filter((c) => String(c.month).startsWith(String(year)))
 
   const years = []
-  const startYear = Number(String(d?.trackFrom || `${now.getFullYear()}-01`).slice(0, 4))
-  for (let y = Math.min(startYear, now.getFullYear()); y <= now.getFullYear(); y++) years.push(y)
+  const startYear = Number(String(d?.trackFrom || `${clubYear()}-01`).slice(0, 4))
+  for (let y = Math.min(startYear, clubYear()); y <= clubYear(); y++) years.push(y)
 
   const toggle = (m) => setSel((s) => (s.includes(m) ? s.filter((x) => x !== m) : [...s, m]))
 

@@ -13,13 +13,14 @@ import ScorecardReviews from '@/components/ScorecardReviews'
 import { Search, Trash2, ChevronDown, ChevronUp } from 'lucide-react'
 import { calcScorecard, isHistoricalScorecardYear, MIN_RIDE_YEAR, HISTORICAL_EVENT_RULES } from '@/lib/scorecardPolicy'
 import HistoricalScorecardFields from '@/components/HistoricalScorecardFields'
+import { clubYear } from '@/lib/clubDate'
 
 const r5 = (n) => Math.round(Number(n) * 100000) / 100000
 const show = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 5 })
 
 export default function ScorecardTool({ token }) {
   const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
-  const [year, setYear] = useState(new Date().getFullYear())
+  const [year, setYear] = useState(clubYear())
   const [data, setData] = useState(null)
   const [search, setSearch] = useState('')
   const [edit, setEdit] = useState(null)

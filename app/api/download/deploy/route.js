@@ -51,7 +51,7 @@ function deployedExclude(relPath, isDir) {
 // live database snapshot, uploaded documents, launch scripts and a deployment guide.
 export async function GET(request) {
   if (!requireSuperAdmin(request)) {
-    return NextResponse.json({ error: 'Unauthorized: super admin login required' }, { status: 401 })
+    return NextResponse.json({ error: 'Unauthorized: super admin login required or download link expired' }, { status: 401 })
   }
   try {
     const appDir = process.cwd()

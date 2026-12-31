@@ -11,6 +11,7 @@ import { Switch } from '@/components/ui/switch'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Wallet, AlertTriangle, CheckCircle, Search, Trash2, Lock } from 'lucide-react'
+import { clubToday, clubYear } from '@/lib/clubDate'
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const CHIP = {
@@ -37,7 +38,7 @@ const EX_STATUS = {
   approved: ['bg-green-700', 'Approved'],
   rejected: ['bg-zinc-700', 'Rejected'],
 }
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => clubToday()
 const fmt = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })
 
 export default function SubscriptionManager({ token, isAdmin }) {
@@ -47,7 +48,7 @@ export default function SubscriptionManager({ token, isAdmin }) {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [openId, setOpenId] = useState(null)
-  const [year, setYear] = useState(new Date().getFullYear())
+  const [year, setYear] = useState(clubYear())
 
   const load = useCallback(async () => {
     try {
@@ -102,7 +103,7 @@ export default function SubscriptionManager({ token, isAdmin }) {
             <div className="flex gap-2 items-center flex-wrap">
               <Button size="sm" variant="outline" className="border-zinc-700" onClick={() => setYear(year - 1)}>{year - 1}</Button>
               <Badge className="bg-red-600">{year}</Badge>
-              {year < new Date().getFullYear() && <Button size="sm" variant="outline" className="border-zinc-700" onClick={() => setYear(year + 1)}>{year + 1}</Button>}
+              {year < clubYear() && <Button size="sm" variant="outline" className="border-zinc-700" onClick={() => setYear(year + 1)}>{year + 1}</Button>}
               <Button size="sm" variant="outline" className="border-zinc-700" onClick={runOnTime}><CheckCircle size={14} className="mr-1" />Run on-time check</Button>
             </div>
           </div>
@@ -212,7 +213,7 @@ export function MemberDialog({ H, memberId, year: startYear, settings, onClose, 
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" className="border-zinc-700" onClick={() => changeYear(year - 1)}>{year - 1}</Button>
               <Badge className="bg-red-600">{year}</Badge>
-              {year < new Date().getFullYear() && <Button size="sm" variant="outline" className="border-zinc-700" onClick={() => changeYear(year + 1)}>{year + 1}</Button>}
+              {year < clubYear() && <Button size="sm" variant="outline" className="border-zinc-700" onClick={() => changeYear(year + 1)}>{year + 1}</Button>}
               {d.pendingCount > 0 ? <Badge className="bg-red-600 ml-auto"><AlertTriangle size={12} className="mr-1" />{d.pendingCount} month(s) pending</Badge> : <Badge className="bg-green-700 ml-auto">Up to date</Badge>}
               {d.eligibleOnTime && <Badge className="bg-yellow-600">On-time point earned</Badge>}
             </div>

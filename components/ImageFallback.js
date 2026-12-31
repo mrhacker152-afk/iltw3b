@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 
-const LOGO_FALLBACK = '/iltmc-logo.svg'
+const LOGO_FALLBACK = '/iltmc-logo.png'
 const PHOTO_FALLBACK = '/photo-placeholder.svg'
 
 export default function ImageFallback() {

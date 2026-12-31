@@ -83,3 +83,19 @@ html {
 ::-webkit-scrollbar-thumb:hover {
   background: #ef4444;
 }
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url(/fonts/inter-var.woff2) format('woff2');
+}
+
+@font-face {
+  font-family: 'Oswald';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(/fonts/oswald-var.woff2) format('woff2');
+}
