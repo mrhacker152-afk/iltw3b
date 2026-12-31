@@ -14,7 +14,11 @@ import {
   isRecentlyOnline, idsOf, findPartner, threadIds, canonicalIdMap, presentMessage,
   buildConversations, buildContacts, takeSendToken,
 } from '@/lib/chat'
-import { applyScorecardYearPolicy, NO_NEGATIVE_RP_FROM_YEAR, NO_NEGATIVE_RP_TO_YEAR, MIN_RIDE_YEAR } from '@/lib/scorecardPolicy'
+import {
+  applyScorecardYearPolicy, NO_NEGATIVE_RP_FROM_YEAR, NO_NEGATIVE_RP_TO_YEAR, MIN_RIDE_YEAR,
+  calcScorecard, sanitizeHistoricalModes, isHistoricalScorecardYear, HISTORICAL_EVENT_RULES,
+  isAttendanceBlockKey, ATTENDANCE_BLOCK_RULES,
+} from '@/lib/scorecardPolicy'
 
 // MongoDB connection
 let client
@@ -416,8 +420,9 @@ async function reconcileCategoryAwards(db, { memberId, category, rideYear, admin
     .sort({ date: 1, createdAt: 1, id: 1 }).toArray()
   if (!records.length) return { attended: 0, earned: 0, delta: 0 }
 
-  const minRequired = Math.max(0, Number(category.minRequired) || 0)
-  const maxPerYear = Math.max(0, Number(category.maxPerYear) || 0)
+  const blockRule = isAttendanceBlockKey(category.key) ? ATTENDANCE_BLOCK_RULES[category.key] : null
+  const minRequired = Math.max(0, Number(blockRule ? blockRule.minRequired : category.minRequired) || 0)
+  const maxPerYear = Math.max(0, Number(blockRule ? blockRule.maxCounted : category.maxPerYear) || 0)
   const attended = records.length
   const pendingMinimum = minRequired > 1 && attended < minRequired
   let beforeTotal = round2(Number(removedPoints) || 0), afterTotal = 0
@@ -427,6 +432,11 @@ async function reconcileCategoryAwards(db, { memberId, category, rideYear, admin
     let points = 0, capped = false, pending = false
     if (pendingMinimum) pending = true
     else if (maxPerYear > 0 && index >= maxPerYear) capped = true
+    else if (blockRule) {
+      if (blockRule.flat) {
+        if (index === blockRule.blockSize - 1) points = round2(blockRule.pointsPerBlock)
+      } else if ((index + 1) % blockRule.blockSize === 0) points = round2(blockRule.pointsPerBlock)
+    }
     else {
       const units = category.perUnit ? Math.max(0, Number(record.units) || 0) : 1
       points = round2((Number(category.points) || 0) * units)
@@ -547,8 +557,8 @@ const SCORECARD_DEFAULTS = {
     { key: 'national_moto', name: 'National Moto Event', mode: 'each', pointsEach: 3, minRequired: 0, penalty: 0, maxCounted: 0 },
     { key: 'ne_club', name: 'NE Club Events', mode: 'each', pointsEach: 2, minRequired: 1, penalty: -0.25, maxCounted: 6 },
     { key: 'ilt_club', name: 'ILT Club Events', mode: 'each', pointsEach: 1, minRequired: 1, penalty: -2, maxCounted: 1 },
-    { key: 'ilt_charity', name: 'ILT Charity / Club Rides', mode: 'each', pointsEach: 0.5, minRequired: 5, penalty: -0.5, maxCounted: 10 },
-    { key: 'club_meeting', name: 'Club Meeting Attendance', mode: 'each', pointsEach: 0.5, minRequired: 5, penalty: -1, maxCounted: 10 },
+    { key: 'ilt_charity', name: 'ILT Charity / Club Rides', mode: 'each', blockSize: 5, pointsEach: 0.5, minRequired: 5, penalty: -0.5, maxCounted: 10 },
+    { key: 'club_meeting', name: 'Club Meeting Attendance', mode: 'each', blockSize: 5, pointsEach: 0.5, minRequired: 5, penalty: -1, maxCounted: 10 },
   ],
   distance: [
     { key: 'intl_ride', name: 'International Ride (per 5K km)', per5k: 0.5 },
@@ -559,41 +569,37 @@ const SCORECARD_DEFAULTS = {
 const round5 = (n) => Math.round(Number(n) * 100000) / 100000
 async function getScorecardRules(db) {
   const doc = await db.collection('scorecard_rules').findOne({ id: 'main' })
-  if (!doc) return JSON.parse(JSON.stringify(SCORECARD_DEFAULTS))
-  return { milestones: doc.milestones || SCORECARD_DEFAULTS.milestones, distance: doc.distance || SCORECARD_DEFAULTS.distance }
+  const rules = doc
+    ? { milestones: doc.milestones || SCORECARD_DEFAULTS.milestones, distance: doc.distance || SCORECARD_DEFAULTS.distance }
+    : JSON.parse(JSON.stringify(SCORECARD_DEFAULTS))
+  rules.milestones = rules.milestones.map((r) => {
+    if (!isAttendanceBlockKey(r.key)) return r
+    const b = ATTENDANCE_BLOCK_RULES[r.key]
+    return { ...r, mode: 'each', flat: !!b.flat, blockSize: b.blockSize, pointsEach: b.pointsPerBlock, minRequired: b.minRequired, penalty: b.penalty, maxCounted: b.maxCounted }
+  })
+  return rules
 }
-function scorecardCalc(rules, counts = {}, km = {}, year, exempt = false) {
-  const partsA = {}, partsB = {}
-  let a = 0, b = 0
-  // Exempt ride years stay at 0 RP: RP is neither awarded nor cut.
-  if (exempt) {
-    for (const r of rules.milestones) partsA[r.key] = 0
-    for (const d of rules.distance) partsB[d.key] = 0
-    return { partsA, partsB, totalA: 0, totalB: 0, total: 0 }
+function normalizeScorecardInput(rules, year, countsIn, kmIn, modesIn) {
+  if (isHistoricalScorecardYear(year) && modesIn !== undefined && modesIn !== null) {
+    const modes = sanitizeHistoricalModes(modesIn)
+    const counts = {}, km = {}
+    for (const row of HISTORICAL_EVENT_RULES) {
+      if (row.attendance) counts[row.key] = Math.min(Math.max(0, Math.floor(Number(countsIn?.[row.key]) || 0)), 1000)
+      else counts[row.key] = modes[row.key] ? 1 : 0
+      if (row.perKms) km[row.key] = Math.min(Math.max(0, Number(kmIn?.[row.key]) || 0), 1000000)
+    }
+    return { historical: true, counts, km, modes }
   }
-  for (const r of rules.milestones) {
-    const n = Math.min(Math.max(0, Math.floor(Number(counts[r.key]) || 0)), 1000)
-    let pts
-    if (n < (r.minRequired || 0)) pts = r.penalty || 0
-    else if (r.mode === 'flat') pts = n > 0 ? r.pointsEach : 0
-    else pts = (r.maxCounted > 0 ? Math.min(n, r.maxCounted) : n) * r.pointsEach
-    pts = applyScorecardYearPolicy(pts, year)
-    partsA[r.key] = round5(pts); a += pts
-  }
-  for (const d of rules.distance) {
-    const k = Math.min(Math.max(0, Number(km[d.key]) || 0), 1000000)
-    const pts = (k / 5000) * d.per5k
-    partsB[d.key] = round5(pts); b += pts
-  }
-  return { partsA, partsB, totalA: round5(a), totalB: round5(b), total: round5(a + b) }
-}
-async function applyScorecard(db, member, year, countsIn, kmIn, actorId, rulesIn) {
-  const rules = rulesIn || await getScorecardRules(db)
   const counts = {}, km = {}
   for (const r of rules.milestones) counts[r.key] = Math.min(Math.max(0, Math.floor(Number(countsIn?.[r.key]) || 0)), 1000)
   for (const d of rules.distance) km[d.key] = Math.min(Math.max(0, Number(kmIn?.[d.key]) || 0), 1000000)
+  return { historical: false, counts, km, modes: undefined }
+}
+async function applyScorecard(db, member, year, countsIn, kmIn, actorId, rulesIn, modesIn) {
+  const rules = rulesIn || await getScorecardRules(db)
+  const input = normalizeScorecardInput(rules, year, countsIn, kmIn, modesIn)
   const exempt = (await exemptionYearSet(db, member.id)).has(year)
-  const calc = scorecardCalc(rules, counts, km, year, exempt)
+  const calc = calcScorecard(rules, input.counts, input.km, year, exempt, input.historical ? input.modes : undefined)
   const old = await db.collection('rp_scorecards').findOne({ memberId: member.id, year })
   const delta = round5(calc.total - (old ? old.total : 0))
   let after = typeof member.rankPoints === 'number' ? member.rankPoints : 0
@@ -603,10 +609,17 @@ async function applyScorecard(db, member, year, countsIn, kmIn, actorId, rulesIn
     after = ch.after
     rank = (await db.collection('members').findOne({ id: member.id })).rank || ''
   }
-  await db.collection('rp_scorecards').updateOne({ memberId: member.id, year }, {
-    $set: { memberId: member.id, memberName: member.name, year, counts, km, partsA: calc.partsA, partsB: calc.partsB, totalA: calc.totalA, totalB: calc.totalB, total: calc.total, exempted: exempt, updatedAt: new Date(), updatedBy: actorId },
-    $setOnInsert: { id: uuidv4(), createdAt: new Date() }
-  }, { upsert: true })
+  const update = {
+    $set: {
+      memberId: member.id, memberName: member.name, year, counts: input.counts, km: input.km,
+      partsA: calc.partsA, partsB: calc.partsB, totalA: calc.totalA, totalB: calc.totalB, total: calc.total,
+      exempted: exempt, updatedAt: new Date(), updatedBy: actorId,
+    },
+    $setOnInsert: { id: uuidv4(), createdAt: new Date() },
+  }
+  if (input.historical) update.$set.modes = input.modes
+  else update.$unset = { modes: '' }
+  await db.collection('rp_scorecards').updateOne({ memberId: member.id, year }, update, { upsert: true })
   return { message: `${member.name}: ${year} points ${calc.total}. Total ${after} RP, rank ${rank}`, total: calc.total, rankPoints: after, rank, delta }
 }
 // Who may review member scorecard submissions: admins, plus the President and Secretary when enabled
@@ -649,15 +662,33 @@ async function buildMemberWorkbook(db, member) {
   ]
   let running = 0
   for (const c of cards) {
-    const calc = scorecardCalc(rules, c.counts || {}, c.km || {}, c.year, exYears.has(c.year))
+    const calc = calcScorecard(rules, c.counts || {}, c.km || {}, c.year, exYears.has(c.year), c.modes)
     rows.push([`RIDE YEAR: 1 Jan ${c.year} - 31 Dec ${c.year}`])
-    rows.push(['MILESTONES', 'X TIMES', 'RP(a)'])
-    for (const r of rules.milestones) rows.push([r.name, c.counts?.[r.key] || 0, calc.partsA[r.key]])
-    rows.push(['DISTANCE CONQUERED', 'TOTAL KM', 'RP(b)'])
-    for (const d of rules.distance) rows.push([d.name, c.km?.[d.key] || 0, calc.partsB[d.key]])
-    running = round5(running + calc.total)
-    rows.push(['Total ride point', '', calc.total])
-    rows.push(['Total Accumulated RP', '', running])
+    if (isHistoricalScorecardYear(c.year) && c.modes) {
+      rows.push(['EVENTS', 'BY RIDING(Y/N)', 'KMS', 'JUST ATTENDING(Y/N)', 'KMS', "RP's"])
+      for (const row of HISTORICAL_EVENT_RULES) {
+        const mode = c.modes[row.key] === 'riding' || c.modes[row.key] === 'attending' ? c.modes[row.key] : ''
+        const k = row.perKms ? (c.km?.[row.key] || 0) : ''
+        rows.push([
+          row.name, mode === 'riding' ? 'Y' : 'N',
+          row.perKms ? (mode === 'riding' ? k : 0) : '',
+          mode === 'attending' ? 'Y' : 'N',
+          row.perKms ? (mode === 'attending' ? k : 0) : '',
+          calc.partsA[row.key] ?? calc.partsB[row.key] ?? 0,
+        ])
+      }
+      running = round5(running + calc.total)
+      rows.push(['Total ride point', '', '', '', '', calc.total])
+      rows.push(['Total Accumulated RP', '', '', '', '', running])
+    } else {
+      rows.push(['MILESTONES', 'X TIMES', 'RP(a)'])
+      for (const r of rules.milestones) rows.push([r.name, c.counts?.[r.key] || 0, calc.partsA[r.key]])
+      rows.push(['DISTANCE CONQUERED', 'TOTAL KM', 'RP(b)'])
+      for (const d of rules.distance) rows.push([d.name, c.km?.[d.key] || 0, calc.partsB[d.key]])
+      running = round5(running + calc.total)
+      rows.push(['Total ride point', '', calc.total])
+      rows.push(['Total Accumulated RP', '', running])
+    }
     rows.push([])
   }
   if (!cards.length) rows.push(['No yearly scorecards entered yet. See the History sheet for the points record.'])
@@ -691,14 +722,42 @@ async function buildBulkWorkbook(db, members) {
   XLSX.utils.book_append_sheet(wb, withWidths(XLSX.utils.aoa_to_sheet(master), [30, 22, 14, 20, 20, 16, 11, 11, 8]), 'Master List')
 
   const years = [...new Set(cards.map(c => c.year))].sort()
-  for (const y of years) {
+  const appendLegacy = (y, list, sheetName) => {
     const head = ['Name', ...rules.milestones.map(r => `${r.name} (x)`), ...rules.distance.map(d => `${d.name} km`), 'RP(a)', 'RP(b)', 'Total ride point']
     const rows = [head]
-    for (const c of cards.filter(x => x.year === y)) {
-      const calc = scorecardCalc(rules, c.counts || {}, c.km || {}, c.year, (exMap.get(c.memberId) || new Set()).has(c.year))
+    for (const c of list) {
+      const calc = calcScorecard(rules, c.counts || {}, c.km || {}, c.year, (exMap.get(c.memberId) || new Set()).has(c.year), c.modes)
       rows.push([byId[c.memberId]?.name || c.memberName || '', ...rules.milestones.map(r => c.counts?.[r.key] || 0), ...rules.distance.map(d => c.km?.[d.key] || 0), calc.totalA, calc.totalB, calc.total])
     }
-    XLSX.utils.book_append_sheet(wb, withWidths(XLSX.utils.aoa_to_sheet(rows), [28, ...head.slice(1).map(() => 16)]), safeSheetName(`Scorecard ${y}`))
+    XLSX.utils.book_append_sheet(wb, withWidths(XLSX.utils.aoa_to_sheet(rows), [28, ...head.slice(1).map(() => 16)]), safeSheetName(sheetName))
+  }
+  for (const y of years) {
+    const yearCards = cards.filter(x => x.year === y)
+    const splitCards = isHistoricalScorecardYear(y) ? yearCards.filter(x => x.modes) : []
+    const legacyCards = splitCards.length ? yearCards.filter(x => !x.modes) : yearCards
+    if (splitCards.length) {
+      const rows = [['Name', 'EVENTS', 'BY RIDING(Y/N)', 'KMS', 'JUST ATTENDING(Y/N)', 'KMS', "RP's"]]
+      for (const c of splitCards) {
+        const name = byId[c.memberId]?.name || c.memberName || ''
+        const calc = calcScorecard(rules, c.counts || {}, c.km || {}, c.year, (exMap.get(c.memberId) || new Set()).has(c.year), c.modes)
+        let first = true
+        for (const row of HISTORICAL_EVENT_RULES) {
+          const mode = c.modes[row.key] === 'riding' || c.modes[row.key] === 'attending' ? c.modes[row.key] : ''
+          const k = row.perKms ? (c.km?.[row.key] || 0) : ''
+          rows.push([
+            first ? name : '', row.name, mode === 'riding' ? 'Y' : 'N',
+            row.perKms ? (mode === 'riding' ? k : 0) : '',
+            mode === 'attending' ? 'Y' : 'N',
+            row.perKms ? (mode === 'attending' ? k : 0) : '',
+            calc.partsA[row.key] ?? calc.partsB[row.key] ?? 0,
+          ])
+          first = false
+        }
+        rows.push(['', 'Total ride point', '', '', '', '', calc.total])
+      }
+      XLSX.utils.book_append_sheet(wb, withWidths(XLSX.utils.aoa_to_sheet(rows), [28, ...rows[0].slice(1).map(() => 16)]), safeSheetName(`Scorecard ${y}`))
+    }
+    if (legacyCards.length) appendLegacy(y, legacyCards, splitCards.length ? `Scorecard ${y} legacy` : `Scorecard ${y}`)
   }
 
   const h = [['Member', 'Date', 'Description', 'Source', 'Previous RP', 'New RP', 'Change', 'Rank']]
@@ -821,22 +880,8 @@ async function exemptionYearMap(db, memberIds) {
   const map = new Map()
   const ids = (memberIds || []).filter(Boolean)
   if (!ids.length) return map
-  const [exs, members] = await Promise.all([
-    db.collection('subscription_exemptions').find({ memberId: { $in: ids }, status: 'approved' }).toArray(),
-    db.collection('members').find({ id: { $in: ids } }, { projection: { id: 1, createdAt: 1 } }).toArray(),
-  ])
+  const exs = await db.collection('subscription_exemptions').find({ memberId: { $in: ids }, status: 'approved' }).toArray()
   const thisYear = new Date().getFullYear()
-  // Members who joined in December are exempt from negative RP for their joining year.
-  for (const m of members) {
-    if (!m.createdAt) continue
-    const join = monthOf(m.createdAt)
-    if (join.slice(5, 7) !== '12') continue
-    const joinYear = Number(join.slice(0, 4))
-    if (!joinYear) continue
-    const set = map.get(m.id) || new Set()
-    set.add(joinYear)
-    map.set(m.id, set)
-  }
   for (const e of exs) {
     const a = Number(String(e.fromMonth || '').slice(0, 4))
     if (!Number.isFinite(a) || !a) continue
@@ -868,7 +913,7 @@ async function applyExemptionNegatives(db, memberId, adminId) {
   for (const c of cards) {
     const fresh = await db.collection('members').findOne({ id: memberId })
     if (!fresh) continue
-    await applyScorecard(db, fresh, c.year, c.counts || {}, c.km || {}, adminId, rules)
+    await applyScorecard(db, fresh, c.year, c.counts || {}, c.km || {}, adminId, rules, c.modes)
   }
 }
 async function syncExemptionAward(db, member, exemption, adminId) {
@@ -1199,6 +1244,50 @@ async function runInitializeDefaults(db) {
     await db.collection('migrations').insertOne({ key: 'attendance_minimum_threshold', at: new Date() })
   }
 
+  // One-time: charity rides and club meetings earn 0.5 RP per 5 attendances (max 10); under 5 gets the penalty
+  if (!(await db.collection('migrations').findOne({ key: 'attendance_block_scoring_v4' }))) {
+    for (const key of Object.keys(ATTENDANCE_BLOCK_RULES)) {
+      const b = ATTENDANCE_BLOCK_RULES[key]
+      await db.collection('rp_categories').updateOne({ key }, { $set: { minRequired: b.minRequired, maxPerYear: b.maxCounted, points: b.pointsPerBlock, penalty: b.penalty } })
+    }
+    const rules = await getScorecardRules(db)
+    await db.collection('scorecard_rules').updateOne({ id: 'main' }, { $set: { milestones: rules.milestones } })
+    const groups = await db.collection('rp_awards').aggregate([
+      { $match: { kind: 'award', categoryKey: { $in: Object.keys(ATTENDANCE_BLOCK_RULES) } } },
+      { $group: { _id: { memberId: '$memberId', categoryKey: '$categoryKey', rideYear: '$rideYear' } } }
+    ]).toArray()
+    for (const g of groups) {
+      const category = await db.collection('rp_categories').findOne({ key: g._id.categoryKey })
+      if (category) await reconcileCategoryAwards(db, { memberId: g._id.memberId, category, rideYear: g._id.rideYear, adminId: 'system', source: 'attendance-block' })
+    }
+    const cards = await db.collection('rp_scorecards').find({}).toArray()
+    for (const card of cards) {
+      const partsA = { ...(card.partsA || {}) }
+      let delta = 0
+      for (const key of Object.keys(ATTENDANCE_BLOCK_RULES)) {
+        const rule = rules.milestones.find(r => r.key === key)
+        if (!rule || card.counts?.[key] === undefined) continue
+        const oldPts = round5(Number(partsA[key]) || 0)
+        const newPts = card.exempted === true ? 0 : round5(calcScorecard({ milestones: [rule], distance: [] }, card.counts, {}, card.year, false).partsA[key] || 0)
+        if (newPts !== oldPts) { partsA[key] = newPts; delta = round5(delta + newPts - oldPts) }
+      }
+      if (delta === 0) continue
+      const newTotal = round5((Number(card.total) || 0) + delta)
+      const newTotalA = round5((Number(card.totalA) || 0) + delta)
+      await db.collection('rp_scorecards').updateOne({ _id: card._id }, { $set: { partsA, totalA: newTotalA, total: newTotal, updatedAt: new Date() } })
+      const m = await db.collection('members').findOne({ id: card.memberId })
+      if (m) await changeMemberPoints(db, m, delta, `${card.year} scorecard attendance points updated`, 'scorecard-adjustment', { appliedBy: 'system', scorecardYear: card.year })
+    }
+    const subs = await db.collection('scorecard_submissions').find({ status: 'approved' }).toArray()
+    for (const sub of subs) {
+      const card = await db.collection('rp_scorecards').findOne({ memberId: sub.memberId, year: sub.year })
+      if (card && round5(Number(sub.total) || 0) !== round5(Number(card.total) || 0)) {
+        await db.collection('scorecard_submissions').updateOne({ _id: sub._id }, { $set: { total: round5(Number(card.total) || 0) } })
+      }
+    }
+    await db.collection('migrations').insertOne({ key: 'attendance_block_scoring_v4', at: new Date() })
+  }
+
   // One-time: negative RP penalties do not apply to ride years 2013-2024
   if (!(await db.collection('migrations').findOne({ key: 'scorecard_no_negative_2013_2024' }))) {
     const yearFilter = { $gte: NO_NEGATIVE_RP_FROM_YEAR, $lte: NO_NEGATIVE_RP_TO_YEAR }
@@ -1241,7 +1330,7 @@ async function runInitializeDefaults(db) {
       const cardTotal = cardTotals.get(`${sub.memberId}:${sub.year}`)
       const newTotal = sub.status === 'approved' && cardTotal !== undefined
         ? cardTotal
-        : scorecardCalc(rules, sub.counts || {}, sub.km || {}, sub.year).total
+        : calcScorecard(rules, sub.counts || {}, sub.km || {}, sub.year, false, sub.modes).total
       if (round5(Number(sub.total) || 0) !== newTotal) {
         await db.collection('scorecard_submissions').updateOne({ _id: sub._id }, { $set: { total: newTotal } })
       }
@@ -1286,35 +1375,28 @@ async function runInitializeDefaults(db) {
   await db.collection('subscription_exemptions').createIndex({ memberId: 1, status: 1, createdAt: -1 })
   await db.collection('subscription_exemptions').createIndex({ status: 1, createdAt: -1 })
 
-  // One-time: members who joined in December get no negative RP for their joining year
-  if (!(await db.collection('migrations').findOne({ key: 'december_joiners_no_negative_rp' }))) {
+  // One-time: December joiners are no longer auto-exempt; recalculate their joining-year scorecards
+  if (!(await db.collection('migrations').findOne({ key: 'remove_december_joiner_exemption' }))) {
     const rules = await getScorecardRules(db)
     const decMembers = (await db.collection('members').find({ createdAt: { $exists: true } }).toArray())
       .filter(m => monthOf(m.createdAt).slice(5, 7) === '12')
     for (const m of decMembers) {
       const joinYear = Number(monthOf(m.createdAt).slice(0, 4))
       if (!joinYear || joinYear < MIN_RIDE_YEAR) continue
+      if ((await exemptionYearSet(db, m.id)).has(joinYear)) continue
       for (const c of await db.collection('rp_scorecards').find({ memberId: m.id, year: joinYear }).toArray()) {
         const fresh = await db.collection('members').findOne({ id: m.id })
-        if (fresh) await applyScorecard(db, fresh, c.year, c.counts || {}, c.km || {}, 'system', rules)
+        if (fresh) await applyScorecard(db, fresh, c.year, c.counts || {}, c.km || {}, 'system', rules, c.modes)
       }
-      for (const a of await db.collection('rp_awards').find({ memberId: m.id, kind: 'penalty', rideYear: joinYear }).toArray()) {
-        if (!a.pointsApplied) continue
-        const fresh = await db.collection('members').findOne({ id: m.id })
-        if (!fresh) continue
-        await changeMemberPoints(db, fresh, -a.pointsApplied, `Exemption: December joiner penalty cancelled ${a.categoryName || ''} (${a.rideYear})`.replace(/\s+/g, ' ').trim(), 'exemption', { awardId: a.id, appliedBy: 'system' })
-        await db.collection('rp_awards').updateOne({ id: a.id }, { $set: { pointsApplied: 0, pointsWanted: 0, exempted: true, exemptedAt: new Date(), exemptedBy: 'system' } })
-      }
+      await db.collection('rp_scorecards').updateMany({ memberId: m.id, year: joinYear }, { $unset: { exempted: '' } })
     }
-    await db.collection('migrations').insertOne({ key: 'december_joiners_no_negative_rp', at: new Date() })
+    await db.collection('migrations').insertOne({ key: 'remove_december_joiner_exemption', at: new Date() })
   }
 
   // Exempt ride years stay at 0 RP (neither awarded nor cut): re-apply to existing records once.
   if (!(await db.collection('migrations').findOne({ key: 'exempt_year_zero_rp' }))) {
     const exIds = [...new Set((await db.collection('subscription_exemptions').find({ status: 'approved' }).project({ memberId: 1 }).toArray()).map(e => e.memberId).filter(Boolean))]
-    const decIds = (await db.collection('members').find({ createdAt: { $exists: true } }).project({ id: 1, createdAt: 1 }).toArray())
-      .filter(m => monthOf(m.createdAt).slice(5, 7) === '12').map(m => m.id)
-    for (const id of [...new Set([...exIds, ...decIds])]) await applyExemptionNegatives(db, id, 'system')
+    for (const id of [...new Set(exIds)]) await applyExemptionNegatives(db, id, 'system')
     await db.collection('migrations').insertOne({ key: 'exempt_year_zero_rp', at: new Date() })
   }
 
@@ -5221,26 +5303,29 @@ async function handleRoute(request, { params }) {
         if (!Number.isInteger(requestedYear) || requestedYear < MIN_RIDE_YEAR || requestedYear > maxYear) {
           return handleCORS(NextResponse.json({ error: `Choose a valid ride year (${MIN_RIDE_YEAR} to ${maxYear})` }, { status: 400 }))
         }
-        const counts = {}, km = {}
-        for (const r of rules.milestones) counts[r.key] = Math.min(Math.max(0, Math.floor(Number(b.counts?.[r.key]) || 0)), 1000)
-        for (const d of rules.distance) km[d.key] = Math.min(Math.max(0, Number(b.km?.[d.key]) || 0), 1000000)
+        const input = normalizeScorecardInput(rules, requestedYear, b.counts, b.km, b.modes)
         const exSet = await exemptionYearSet(db, me.id)
-        const calc = scorecardCalc(rules, counts, km, requestedYear, exSet.has(requestedYear))
+        const calc = calcScorecard(rules, input.counts, input.km, requestedYear, exSet.has(requestedYear), input.historical ? input.modes : undefined)
+        const setDoc = { memberId: me.id, memberName: me.name, year: requestedYear, counts: input.counts, km: input.km, total: calc.total, status: 'pending', note: '', submittedAt: new Date() }
+        const unsetDoc = { reviewedBy: '', reviewedByName: '', reviewedAt: '' }
+        if (input.historical) setDoc.modes = input.modes
+        else unsetDoc.modes = ''
         await db.collection('scorecard_submissions').updateOne({ memberId: me.id, year: requestedYear }, {
-          $set: { memberId: me.id, memberName: me.name, year: requestedYear, counts, km, total: calc.total, status: 'pending', note: '', submittedAt: new Date() },
-          $unset: { reviewedBy: '', reviewedByName: '', reviewedAt: '' },
+          $set: setDoc,
+          $unset: unsetDoc,
           $setOnInsert: { id: uuidv4() }
         }, { upsert: true })
         return handleCORS(NextResponse.json({ message: `Submitted! Your ${requestedYear} scorecard will count once an admin, President or Secretary approves it.`, total: calc.total, year: requestedYear }))
       }
       const cards = await db.collection('rp_scorecards').find({ memberId: me.id }).sort({ year: -1 }).toArray()
       const subs = await db.collection('scorecard_submissions').find({ memberId: me.id }).sort({ year: -1 }).toArray()
-      const shapeSub = (sub) => ({ year: sub.year, status: sub.status, counts: sub.counts, km: sub.km, total: sub.total, note: sub.note || '', submittedAt: sub.submittedAt, reviewedByName: sub.reviewedByName || '', reviewedAt: sub.reviewedAt || null })
+      const shapeSub = (sub) => ({ year: sub.year, status: sub.status, counts: sub.counts, km: sub.km, modes: sub.modes || null, total: sub.total, note: sub.note || '', submittedAt: sub.submittedAt, reviewedByName: sub.reviewedByName || '', reviewedAt: sub.reviewedAt || null })
       const submissions = subs.map(shapeSub)
       return handleCORS(NextResponse.json({
         currentYear, rules: { milestones: rules.milestones, distance: rules.distance },
+        historicalRules: HISTORICAL_EVENT_RULES,
         rankPoints: typeof me.rankPoints === 'number' ? me.rankPoints : 0, rank: me.rank || '',
-        cards: cards.map(c => ({ year: c.year, counts: c.counts, km: c.km, partsA: c.partsA, partsB: c.partsB, totalA: c.totalA, totalB: c.totalB, total: c.total, exempted: !!c.exempted })),
+        cards: cards.map(c => ({ year: c.year, counts: c.counts, km: c.km, modes: c.modes || null, partsA: c.partsA, partsB: c.partsB, totalA: c.totalA, totalB: c.totalB, total: c.total, exempted: !!c.exempted })),
         exemptYears: [...(await exemptionYearSet(db, me.id))],
         submissions,
         submission: submissions.find(s => s.year === currentYear) || null
@@ -5272,13 +5357,13 @@ async function handleRoute(request, { params }) {
           const m = memberById[sb.memberId]
           if (!m) continue
           const card = cardByMemberYear[`${sb.memberId}:${sb.year}`]
-          const c = scorecardCalc(rules, sb.counts, sb.km, sb.year, (exMap.get(sb.memberId) || new Set()).has(sb.year))
+          const c = calcScorecard(rules, sb.counts, sb.km, sb.year, (exMap.get(sb.memberId) || new Set()).has(sb.year), sb.modes)
           out.push({
-            id: sb.id, year: sb.year, member: scorecardMemberView(db, m), counts: sb.counts, km: sb.km, partsA: c.partsA, partsB: c.partsB,
+            id: sb.id, year: sb.year, member: scorecardMemberView(db, m), counts: sb.counts, km: sb.km, modes: sb.modes || null, partsA: c.partsA, partsB: c.partsB,
             total: c.total, previousTotal: card ? card.total : null, submittedAt: sb.submittedAt, own: rv.memberId === m.id
           })
         }
-        return handleCORS(NextResponse.json({ rules: { milestones: rules.milestones, distance: rules.distance }, submissions: out, role: rv.role }))
+        return handleCORS(NextResponse.json({ rules: { milestones: rules.milestones, distance: rules.distance }, historicalRules: HISTORICAL_EVENT_RULES, submissions: out, role: rv.role }))
       }
       if (route.startsWith('/scorecard-review/') && method === 'POST') {
         const sb = await db.collection('scorecard_submissions').findOne({ id: path[1] })
@@ -5289,7 +5374,7 @@ async function handleRoute(request, { params }) {
         const action = path[2]
         const stamp = { reviewedBy: rv.id, reviewedByName: rv.name, reviewedAt: new Date() }
         if (action === 'approve') {
-          const res = await applyScorecard(db, m, sb.year, sb.counts, sb.km, rv.id)
+          const res = await applyScorecard(db, m, sb.year, sb.counts, sb.km, rv.id, undefined, sb.modes)
           await db.collection('scorecard_submissions').updateOne({ id: sb.id }, { $set: { status: 'approved', note: '', ...stamp } })
           return handleCORS(NextResponse.json({ message: `Approved. ${res.message}` }))
         }
@@ -5348,11 +5433,11 @@ async function handleRoute(request, { params }) {
             id: m.id, name: m.name, roadName: m.roadName || '', position: m.position || '', status: m.status || '',
             rank: m.rank || '', rankPoints: typeof m.rankPoints === 'number' ? m.rankPoints : 0,
             exempted,
-            card: c ? { counts: c.counts || {}, km: c.km || {}, total: c.total, updatedAt: c.updatedAt } : null
+            card: c ? { counts: c.counts || {}, km: c.km || {}, modes: c.modes || null, total: c.total, updatedAt: c.updatedAt } : null
           }
         }).sort((a, b) => String(a.name).localeCompare(String(b.name)))
         const rdoc = await db.collection('scorecard_rules').findOne({ id: 'main' })
-        return handleCORS(NextResponse.json({ year, rules: { ...rules, reviewersEnabled: !(rdoc && rdoc.reviewersEnabled === false) }, members: rows }))
+        return handleCORS(NextResponse.json({ year, rules: { ...rules, reviewersEnabled: !(rdoc && rdoc.reviewersEnabled === false) }, historicalRules: HISTORICAL_EVENT_RULES, members: rows }))
       }
 
       if (route.startsWith('/admin/scorecard/') && method === 'PUT') {
@@ -5362,7 +5447,7 @@ async function handleRoute(request, { params }) {
         if (!year || year < MIN_RIDE_YEAR || year > 2100) return bad(`Choose a valid ride year (${MIN_RIDE_YEAR} onwards)`)
         const m = await db.collection('members').findOne({ id: memberId })
         if (!m) return bad('Member not found', 404)
-        const res = await applyScorecard(db, m, year, b.counts, b.km, user.id)
+        const res = await applyScorecard(db, m, year, b.counts, b.km, user.id, undefined, b.modes)
         return handleCORS(NextResponse.json(res))
       }
       if (route.startsWith('/admin/scorecard/') && method === 'DELETE') {

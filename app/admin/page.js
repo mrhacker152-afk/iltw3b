@@ -1908,7 +1908,7 @@ function WeekendRidesTab({ token }) {
         <DialogContent className="bg-zinc-900 border-zinc-800 max-w-md max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Attendance - {attRide?.title}</DialogTitle></DialogHeader>
           <p className="text-sm text-gray-400">
-            Tick the riders who actually showed up.{attRide?.distanceKm > 0 ? ` Each gets ${attRide.distanceKm} km added to their kilometers and the leaderboard.` : ' (This ride has no distance set, so no km will be added.)'} Each attended ride also earns 0.5 RP in ILT Charity / Club Rides after the 5-ride minimum, up to 10 rides per ride year.
+            Tick the riders who actually showed up.{attRide?.distanceKm > 0 ? ` Each gets ${attRide.distanceKm} km added to their kilometers and the leaderboard.` : ' (This ride has no distance set, so no km will be added.)'} Each attended ride counts in ILT Charity / Club Rides: 0.5 RP once 5 attended rides are reached (10 stays 0.5); fewer than 5 earns −0.5 RP.
           </p>
           <div className="space-y-2">
             {(attRide?.participants || []).map((p) => (
@@ -2402,7 +2402,7 @@ function SessionsAttendance({ token }) {
         </div>
         <Button onClick={openNew} className="bg-red-600 hover:bg-red-700"><Plus size={16} className="mr-2" /> New {typeLabel[type]} Attendance</Button>
       </div>
-      <p className="text-sm text-gray-400">Select who attended. Road Points are assigned only after the minimum attendance is reached ({type === 'sunday_ride' ? 'ILT Charity / Club Rides' : 'Club Meeting'} rule), up to the yearly limit. Rules can be changed in the Road Points tab.</p>
+      <p className="text-sm text-gray-400">Select who attended. {type === 'sunday_ride' ? 'ILT Charity / Club Rides: 0.5 RP once 5 attended rides are reached' : 'Club Meeting Attendance: 1 RP once 5 meetings are attended'} (minimum 5, up to 10 per ride year); fewer than 5 earns the penalty. Rules can be changed in the Road Points tab.</p>
       <div className="space-y-3">
         {sessions.map((x) => (
           <Card key={x.id} className="bg-zinc-900/50 border-zinc-800">
@@ -4705,6 +4705,9 @@ export default function AdminPage() {
   const handleLogin = (userData, userToken) => {
     setUser(userData)
     setToken(userToken)
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setMobileOpen(true)
+    }
   }
 
   // Clear cache: server temporary data + browser caches, then reload the current screen's data.

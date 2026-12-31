@@ -2029,7 +2029,7 @@ function WeekendRidesTab({ token, profile }) {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold" style={{ fontFamily: 'Oswald, sans-serif' }}>Weekend Rides</h1>
-          <p className="text-gray-400">Join the upcoming rides organised by the club. Attended rides count in ILT Charity / Club Rides: 0.5 RP per ride, minimum 5 rides to get points, up to 10 rides per ride year.</p>
+          <p className="text-gray-400">Join the upcoming rides organised by the club. Attended rides count in ILT Charity / Club Rides: 0.5 RP once 5 attended rides are reached (10 stays 0.5); fewer than 5 earns −0.5 RP.</p>
         </div>
         {canCreate && (
           <Button onClick={openCreate} className="bg-red-600 hover:bg-red-700 w-full sm:w-auto">

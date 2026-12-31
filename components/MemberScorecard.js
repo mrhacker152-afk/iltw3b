@@ -8,54 +8,52 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { ChevronDown, ChevronUp, ClipboardList, Download } from 'lucide-react'
 import { downloadExcel } from '@/components/RpExportTool'
-import { applyScorecardYearPolicy, scorecardAllowsNegativeRp, MIN_RIDE_YEAR } from '@/lib/scorecardPolicy'
+import { calcScorecard, isHistoricalScorecardYear, scorecardAllowsNegativeRp, isAttendanceBlockKey, ATTENDANCE_BLOCK_RULES, MIN_RIDE_YEAR, HISTORICAL_EVENT_RULES } from '@/lib/scorecardPolicy'
+import HistoricalScorecardFields from '@/components/HistoricalScorecardFields'
 
 const FUTURE_YEARS_AHEAD = 10
-const r5 = (n) => Math.round(Number(n) * 100000) / 100000
 const show = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 5 })
-
-// Same maths as the server (rules are set by the admin; members cannot change them)
-function calc(rules, counts, km, year, exempt = false) {
-  let a = 0, b = 0
-  const A = {}, B = {}
-  if (exempt) {
-    for (const r of rules.milestones) A[r.key] = 0
-    for (const d of rules.distance) B[d.key] = 0
-    return { A, B, total: 0 }
-  }
-  for (const r of rules.milestones) {
-    const n = Math.min(Math.max(0, Math.floor(Number(counts[r.key]) || 0)), 1000)
-    let p
-    if (n < (r.minRequired || 0)) p = r.penalty || 0
-    else if (r.mode === 'flat') p = n > 0 ? r.pointsEach : 0
-    else p = (r.maxCounted > 0 ? Math.min(n, r.maxCounted) : n) * r.pointsEach
-    p = applyScorecardYearPolicy(p, year)
-    A[r.key] = r5(p); a += p
-  }
-  for (const d of rules.distance) {
-    const p = ((Math.max(0, Number(km[d.key]) || 0)) / 5000) * d.per5k
-    B[d.key] = r5(p); b += p
-  }
-  return { A, B, total: r5(a + b) }
-}
 
 function ruleHint(r, year, exempt = false) {
   if (exempt) return 'Exempt year: RP stays 0 (no award, no penalty)'
+  if (isAttendanceBlockKey(r.key)) {
+    const b = { ...r, ...ATTENDANCE_BLOCK_RULES[r.key] }
+    if (b.flat) return `${b.pointsPerBlock} RP once ${b.minRequired} attendances are reached, ${b.penalty} if fewer than ${b.minRequired}`
+    return `${b.pointsPerBlock} RP per ${b.blockSize} attendances (max ${b.maxCounted}), ${b.penalty} if fewer than ${b.minRequired}`
+  }
   const penalty = scorecardAllowsNegativeRp(year) ? (r.penalty || 0) : 0
   if (r.mode === 'flat') return `${r.pointsEach} pts once you reach ${r.minRequired || 1}${penalty ? `, otherwise ${penalty}` : ''}`
   return `${r.pointsEach} pts each${r.maxCounted > 0 ? ` (max ${r.maxCounted})` : ''}${r.minRequired > 0 && penalty ? `, ${penalty} if fewer than ${r.minRequired}` : ''}`
 }
 
 function Breakdown({ rules, card, exempt = false }) {
-  const c = calc(rules, card.counts || {}, card.km || {}, card.year, exempt)
+  const c = calcScorecard(rules, card.counts || {}, card.km || {}, card.year, exempt, card.modes || undefined)
+  if (isHistoricalScorecardYear(card.year) && card.modes) {
+    return (
+      <div className="space-y-1 text-sm">
+        {HISTORICAL_EVENT_RULES.map((row) => {
+          const mode = card.modes[row.key] === 'riding' || card.modes[row.key] === 'attending' ? card.modes[row.key] : ''
+          if (!mode) return null
+          const pts = c.partsA[row.key] ?? c.partsB[row.key] ?? 0
+          return (
+            <div key={row.key} className="flex justify-between gap-2">
+              <span className="text-gray-400">{row.name} <span className="text-gray-400">· {mode === 'riding' ? 'By Riding' : 'Just Attending'}{row.perKms ? ` · ${show(card.km?.[row.key] || 0)} km` : ''}</span></span>
+              <span className={pts > 0 ? 'text-green-500' : 'text-gray-400'}>{show(pts)}</span>
+            </div>
+          )
+        })}
+        <div className="flex justify-between font-semibold pt-1 border-t border-zinc-800"><span>Total ride point</span><span className={c.total < 0 ? 'text-red-500' : 'text-green-500'}>{show(c.total)}</span></div>
+      </div>
+    )
+  }
   return (
     <div className="space-y-1 text-sm">
       {rules.milestones.map((r) => (
-        <div key={r.key} className="flex justify-between gap-2"><span className="text-gray-400">{r.name} <span className="text-gray-400">x {card.counts?.[r.key] || 0}</span></span><span className={c.A[r.key] < 0 ? 'text-red-500' : c.A[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}>{show(c.A[r.key])}</span></div>
+        <div key={r.key} className="flex justify-between gap-2"><span className="text-gray-400">{r.name} <span className="text-gray-400">x {card.counts?.[r.key] || 0}</span></span><span className={c.partsA[r.key] < 0 ? 'text-red-500' : c.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}>{show(c.partsA[r.key])}</span></div>
       ))}
       <div className="border-t border-zinc-800 my-1" />
       {rules.distance.map((d) => (
-        <div key={d.key} className="flex justify-between gap-2"><span className="text-gray-400">{d.name} <span className="text-gray-400">{show(card.km?.[d.key] || 0)} km</span></span><span className="text-green-500">{show(c.B[d.key])}</span></div>
+        <div key={d.key} className="flex justify-between gap-2"><span className="text-gray-400">{d.name} <span className="text-gray-400">{show(card.km?.[d.key] || 0)} km</span></span><span className="text-green-500">{show(c.partsB[d.key])}</span></div>
       ))}
       <div className="flex justify-between font-semibold pt-1 border-t border-zinc-800"><span>Total ride point</span><span className={c.total < 0 ? 'text-red-500' : 'text-green-500'}>{show(c.total)}</span></div>
     </div>
@@ -67,6 +65,7 @@ export default function MemberScorecard({ token, onChanged }) {
   const [d, setD] = useState(null)
   const [counts, setCounts] = useState({})
   const [km, setKm] = useState({})
+  const [modes, setModes] = useState({})
   const [editYear, setEditYear] = useState(null)
   const [prevYear, setPrevYear] = useState('')
   const [busy, setBusy] = useState(false)
@@ -101,14 +100,26 @@ export default function MemberScorecard({ token, onChanged }) {
     const targetSub = subsByYear[targetYear]
     const targetCard = d.cards.find((c) => c.year === targetYear)
     const base = targetSub || targetCard
-    setCounts({ ...(base?.counts || {}) }); setKm({ ...(base?.km || {}) }); setEditYear(targetYear)
+    const baseModes = base?.modes ? { ...base.modes } : {}
+    if (isHistoricalScorecardYear(targetYear) && !base?.modes) {
+      for (const row of HISTORICAL_EVENT_RULES) {
+        if (row.attendance) continue
+        if (row.perKms && Number(base?.km?.[row.key]) > 0) baseModes[row.key] = 'riding'
+        else if (!row.perKms && Number(base?.counts?.[row.key]) > 0) baseModes[row.key] = 'attending'
+      }
+    }
+    setCounts({ ...(base?.counts || {}) }); setKm({ ...(base?.km || {}) }); setModes(baseModes); setEditYear(targetYear)
   }
-  const c = calc(d.rules, counts, km, activeYear, exemptYear(activeYear))
+  const historical = isHistoricalScorecardYear(activeYear)
+  const c = calcScorecard(d.rules, counts, km, activeYear, exemptYear(activeYear), historical ? modes : undefined)
 
   const submit = async () => {
     setBusy(true)
     try {
-      const r = await fetch('/api/member/scorecard', { method: 'POST', headers: H, body: JSON.stringify({ year: activeYear, counts, km }) })
+      const r = await fetch('/api/member/scorecard', {
+        method: 'POST', headers: H,
+        body: JSON.stringify(historical ? { year: activeYear, counts, km, modes } : { year: activeYear, counts, km }),
+      })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Could not submit')
       toast.success(j.message); setEditYear(null); load(); onChanged && onChanged()
@@ -183,26 +194,35 @@ export default function MemberScorecard({ token, onChanged }) {
               {activeYear !== d.currentYear && <p className="text-xs text-gray-400 mt-1">Ride year {activeYear} request: points are added to your total after approval by an admin, President or Secretary.</p>}
               {exemptYear(activeYear) && <p className="text-xs text-green-300 mt-1">Approved exemption for {activeYear}: RP stays 0 (no award, no penalty).</p>}
             </div>
-            <div>
-              <div className="grid grid-cols-[1fr_4.5rem_4rem] gap-2 text-xs text-gray-400 px-1 mb-1"><span>MILESTONES</span><span className="text-center">X TIMES</span><span className="text-right">RP(a)</span></div>
-              {d.rules.milestones.map((r) => (
-                <div key={r.key} className="grid grid-cols-[1fr_4.5rem_4rem] gap-2 items-center py-1">
-                  <div className="min-w-0"><p className="text-sm truncate">{r.name}</p><p className="text-[11px] text-gray-400">{ruleHint(r, activeYear, exemptYear(activeYear))}</p></div>
-                  <Input type="number" min="0" step="1" value={counts[r.key] ?? ''} placeholder="0" onChange={(e) => setCounts({ ...counts, [r.key]: e.target.value })} className="bg-zinc-900 border-zinc-700 h-9 text-center" />
-                  <span className={`text-right text-sm font-semibold ${c.A[r.key] < 0 ? 'text-red-500' : c.A[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}`}>{show(c.A[r.key])}</span>
+            {historical ? (
+              <>
+                <p className="text-xs text-gray-400">For 2013–2024, pick By Riding or Just Attending for each event; charity rides and club meetings use the number attended (0.5 RP once 5 charity rides, 1 RP once 5 club meetings, no extra at 10; penalty below 5). Add kilometres for the three ride-distance rows.</p>
+                <HistoricalScorecardFields counts={counts} setCounts={setCounts} modes={modes} setModes={setModes} km={km} setKm={setKm} calc={c} exempt={exemptYear(activeYear)} />
+              </>
+            ) : (
+              <>
+                <div>
+                  <div className="grid grid-cols-[1fr_4.5rem_4rem] gap-2 text-xs text-gray-400 px-1 mb-1"><span>MILESTONES</span><span className="text-center">X TIMES</span><span className="text-right">RP(a)</span></div>
+                  {d.rules.milestones.map((r) => (
+                    <div key={r.key} className="grid grid-cols-[1fr_4.5rem_4rem] gap-2 items-center py-1">
+                      <div className="min-w-0"><p className="text-sm truncate">{r.name}</p><p className="text-[11px] text-gray-400">{ruleHint(r, activeYear, exemptYear(activeYear))}</p></div>
+                      <Input type="number" min="0" step="1" value={counts[r.key] ?? ''} placeholder="0" onChange={(e) => setCounts({ ...counts, [r.key]: e.target.value })} className="bg-zinc-900 border-zinc-700 h-9 text-center" />
+                      <span className={`text-right text-sm font-semibold ${c.partsA[r.key] < 0 ? 'text-red-500' : c.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}`}>{show(c.partsA[r.key])}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            <div>
-              <div className="grid grid-cols-[1fr_6rem_4rem] gap-2 text-xs text-gray-400 px-1 mb-1"><span>DISTANCE CONQUERED</span><span className="text-center">TOTAL KM</span><span className="text-right">RP(b)</span></div>
-              {d.rules.distance.map((x) => (
-                <div key={x.key} className="grid grid-cols-[1fr_6rem_4rem] gap-2 items-center py-1">
-                  <div className="min-w-0"><p className="text-sm truncate">{x.name}</p><p className="text-[11px] text-gray-400">{x.per5k} pts per 5000 km</p></div>
-                  <Input type="number" min="0" step="1" value={km[x.key] ?? ''} placeholder="0" onChange={(e) => setKm({ ...km, [x.key]: e.target.value })} className="bg-zinc-900 border-zinc-700 h-9 text-center" />
-                  <span className="text-right text-sm font-semibold text-green-500">{show(c.B[x.key])}</span>
+                <div>
+                  <div className="grid grid-cols-[1fr_6rem_4rem] gap-2 text-xs text-gray-400 px-1 mb-1"><span>DISTANCE CONQUERED</span><span className="text-center">TOTAL KM</span><span className="text-right">RP(b)</span></div>
+                  {d.rules.distance.map((x) => (
+                    <div key={x.key} className="grid grid-cols-[1fr_6rem_4rem] gap-2 items-center py-1">
+                      <div className="min-w-0"><p className="text-sm truncate">{x.name}</p><p className="text-[11px] text-gray-400">{x.per5k} pts per 5000 km</p></div>
+                      <Input type="number" min="0" step="1" value={km[x.key] ?? ''} placeholder="0" onChange={(e) => setKm({ ...km, [x.key]: e.target.value })} className="bg-zinc-900 border-zinc-700 h-9 text-center" />
+                      <span className="text-right text-sm font-semibold text-green-500">{show(c.partsB[x.key])}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </>
+            )}
             <div className="flex justify-between p-3 rounded-lg bg-zinc-900"><span>Total ride point {activeYear}</span><strong className={c.total < 0 ? 'text-red-500' : 'text-green-500'}>{show(c.total)}</strong></div>
             <div className="flex gap-2">
               <Button onClick={submit} disabled={busy} className="flex-1 bg-green-700 hover:bg-green-800">{busy ? 'Submitting...' : 'Submit for approval'}</Button>

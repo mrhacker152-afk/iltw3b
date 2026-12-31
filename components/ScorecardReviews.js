@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { CheckCircle, XCircle, ClipboardCheck } from 'lucide-react'
+import { HISTORICAL_EVENT_RULES, isHistoricalScorecardYear } from '@/lib/scorecardPolicy'
 
 const show = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 5 })
 
@@ -62,12 +63,35 @@ export default function ScorecardReviews({ token, title = true, onChanged }) {
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="grid sm:grid-cols-2 gap-x-6 gap-y-1 text-sm">
-              {rules.milestones.map((r) => (
-                <div key={r.key} className="flex justify-between"><span className="text-gray-400">{r.name} x {s.counts?.[r.key] || 0}</span><span className={s.partsA[r.key] < 0 ? 'text-red-500' : s.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}>{show(s.partsA[r.key])}</span></div>
-              ))}
-              {rules.distance.map((d) => (
-                <div key={d.key} className="flex justify-between"><span className="text-gray-400">{d.name}: {show(s.km?.[d.key] || 0)} km</span><span className="text-green-500">{show(s.partsB[d.key])}</span></div>
-              ))}
+              {isHistoricalScorecardYear(s.year) && s.modes ? HISTORICAL_EVENT_RULES.map((row) => {
+                if (row.attendance) {
+                  const pts = s.partsA[row.key] ?? 0
+                  return (
+                    <div key={row.key} className="flex justify-between gap-2">
+                      <span className="text-gray-400">{row.name} · {show(s.counts?.[row.key] || 0)} attended</span>
+                      <span className={pts < 0 ? 'text-red-500' : pts > 0 ? 'text-green-500' : 'text-gray-400'}>{show(pts)}</span>
+                    </div>
+                  )
+                }
+                const mode = s.modes[row.key] === 'riding' || s.modes[row.key] === 'attending' ? s.modes[row.key] : ''
+                if (!mode) return null
+                const pts = s.partsA[row.key] ?? s.partsB[row.key] ?? 0
+                return (
+                  <div key={row.key} className="flex justify-between gap-2">
+                    <span className="text-gray-400">{row.name} · {mode === 'riding' ? 'By Riding' : 'Just Attending'}{row.perKms ? ` · ${show(s.km?.[row.key] || 0)} km` : ''}</span>
+                    <span className={pts < 0 ? 'text-red-500' : pts > 0 ? 'text-green-500' : 'text-gray-400'}>{show(pts)}</span>
+                  </div>
+                )
+              }) : (
+                <>
+                  {rules.milestones.map((r) => (
+                    <div key={r.key} className="flex justify-between"><span className="text-gray-400">{r.name} x {s.counts?.[r.key] || 0}</span><span className={s.partsA[r.key] < 0 ? 'text-red-500' : s.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}>{show(s.partsA[r.key])}</span></div>
+                  ))}
+                  {rules.distance.map((d) => (
+                    <div key={d.key} className="flex justify-between"><span className="text-gray-400">{d.name}: {show(s.km?.[d.key] || 0)} km</span><span className="text-green-500">{show(s.partsB[d.key])}</span></div>
+                  ))}
+                </>
+              )}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-zinc-800/60">
               <span className="text-sm">Total ride point <strong className={s.total < 0 ? 'text-red-500' : 'text-green-500'}>{show(s.total)}</strong>{s.previousTotal !== null ? <span className="text-gray-400"> (previously counted {show(s.previousTotal)})</span> : <span className="text-gray-400"> (new)</span>}</span>

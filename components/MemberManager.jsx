@@ -91,7 +91,11 @@ export default function MemberManager({ token }) {
 
   const loadMembers = useCallback(async () => {
     const r = await fetch('/api/admin/members', { headers: H })
-    if (r.ok) setMembers(asList(await r.json()))
+    if (r.ok) {
+      const list = asList(await r.json())
+      setMembers(list)
+      setSelectedId((cur) => cur || list[0]?.id || '')
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token])
 
@@ -472,7 +476,7 @@ function EventPointsCard({ token, member, categories, onDone }) {
   return (
     <Card className="bg-zinc-900/50 border-zinc-800">
       <CardHeader className="pb-2">
-        <CardTitle className="text-base flex items-center gap-2"><Trophy size={18} className="text-yellow-500" />Event points</CardTitle>
+        <CardTitle className="text-base flex items-center gap-2"><Trophy size={18} className="text-yellow-500" />Event Points</CardTitle>
       </CardHeader>
       <CardContent className="space-y-3">
         <p className="text-sm text-gray-400">Award event points (or a ride-distance award) to {member.name}.</p>
@@ -501,7 +505,7 @@ function EventPointsCard({ token, member, categories, onDone }) {
             <p className="text-xs text-gray-300 pt-1 border-t border-zinc-800">
               {year}: <strong className="text-gray-100">{counted}{cat.maxPerYear > 0 ? ` of ${cat.maxPerYear}` : ''}</strong> counted · <strong className="text-gray-100">{earned} RP</strong> awarded
               {cat.minRequired > 1 && (pendingCount > 0
-                ? <> · <span className="text-yellow-400">Pending — {cat.minRequired - counted > 0 ? `${cat.minRequired - counted} more ${unitWord}(s) needed` : 'minimum met'}</span></>
+                ? <> · <span className="text-yellow-400">Pending — {cat.minRequired - counted > 0 ? `${cat.minRequired - counted} more ${unitWord}(s) needed for the first 0.5 RP` : 'minimum met'}</span></>
                 : counted >= cat.minRequired
                   ? <> · <span className="text-green-400">Minimum reached, points applied</span></>
                   : null)}
@@ -509,7 +513,11 @@ function EventPointsCard({ token, member, categories, onDone }) {
               {atLimit && <> · <span className="text-yellow-400">Yearly limit reached</span></>}
             </p>
             {cat.minRequired > 1 && pendingCount === 0 && counted < cat.minRequired && (
-              <p className="text-xs text-yellow-400">Minimum {cat.minRequired} attended per ride year before any of these points are applied.</p>
+              <p className="text-xs text-yellow-400">{cat.key === 'ilt_charity'
+                ? `${cat.points} RP once ${cat.minRequired} ${unitWord}s are attended (10 stays ${cat.points}); fewer than ${cat.minRequired} ${unitWord}s gets ${cat.penalty} RP instead.`
+                : cat.key === 'club_meeting'
+                  ? `${cat.points} RP once ${cat.minRequired} ${unitWord}s are attended (no extra at 10); fewer than ${cat.minRequired} ${unitWord}s gets ${cat.penalty} RP instead.`
+                  : `Minimum ${cat.minRequired} attended per ride year before any of these points are applied.`}</p>
             )}
             <p className="text-xs text-gray-400">Negative impact is applied from Road Points → Year-end Penalties.</p>
           </div>
@@ -582,6 +590,7 @@ function YearlyScorecardCard({ token, member, onDone }) {
   const H = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
   const currentYear = new Date().getFullYear()
   const [year, setYear] = useState(currentYear)
+  const [yearText, setYearText] = useState(String(currentYear))
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(false)
 
@@ -606,7 +615,27 @@ function YearlyScorecardCard({ token, member, onDone }) {
         <div className="flex items-end gap-2">
           <div className="w-32">
             <Label htmlFor="mm-year">Ride year</Label>
-            <Input id="mm-year" type="number" min={MIN_RIDE_YEAR} max="2100" value={year} onChange={(e) => { const v = parseInt(e.target.value, 10); setYear(Number.isFinite(v) ? Math.max(MIN_RIDE_YEAR, v) : currentYear) }} className="bg-zinc-900 border-zinc-700" />
+            <Input
+              id="mm-year"
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={4}
+              value={yearText}
+              onChange={(e) => {
+                const text = e.target.value.replace(/[^0-9]/g, '').slice(0, 4)
+                setYearText(text)
+                const v = parseInt(text, 10)
+                if (Number.isFinite(v) && v >= MIN_RIDE_YEAR && v <= 2100) setYear(v)
+              }}
+              onBlur={() => {
+                const v = parseInt(yearText, 10)
+                const fixed = Number.isFinite(v) ? Math.min(2100, Math.max(MIN_RIDE_YEAR, v)) : year
+                setYear(fixed)
+                setYearText(String(fixed))
+              }}
+              className="bg-zinc-900 border-zinc-700"
+            />
           </div>
           <Button variant="outline" className="border-zinc-700" onClick={load} aria-label="Reload scorecard"><RefreshCw size={14} /></Button>
         </div>
@@ -644,7 +673,7 @@ function RulesReference({ ranks }) {
         </div>
         <div className="space-y-1.5">
           <p className="font-semibold text-gray-200">Event points</p>
-          <p className="text-gray-400">RE Rider Mania / Moto Verse +5 (min 1) · BOBMC Rider Mania +5 (−2 if not attending) · Near NERM +4 (−2.5 if not attending) · International Moto Event +4 · National Moto Event +3 · NE Club Events +2 (−0.25 if not attending, max 6) · ILT Club Events +1 (−2 if not attending) · ILT Charity / Club Rides +0.5 per ride (−0.5 if under 5, min 5, max 10) · International ride +0.5 per 5,000 km · Inter-state ride +0.25 per 5,000 km · Intra-state ride +0.15 per 5,000 km · Club meeting attendance +0.5 (−1 if under 5, min 10).</p>
+          <p className="text-gray-400">RE Rider Mania / Moto Verse +5 (min 1) · BOBMC Rider Mania +5 (−2 if not attending) · Near NERM +4 (−2.5 if not attending) · International Moto Event +4 · National Moto Event +3 · NE Club Events +2 (−0.25 if not attending, max 6) · ILT Club Events +1 (−2 if not attending) · ILT Charity / Club Rides +0.5 once 5 rides are attended (10 stays 0.5; −0.5 if under 5) · International ride +0.5 per 5,000 km · Inter-state ride +0.25 per 5,000 km · Intra-state ride +0.15 per 5,000 km · Club meeting attendance +1 once 5 meetings are attended (10 stays 1; −1 if under 5).</p>
           <p className="font-semibold text-gray-200 pt-2">Subscription &amp; exceptions</p>
           <p className="text-gray-400">On-time club subscription +1. Pending over 3 / 6 / 12 months: −0.25 / −0.5 / demotion to previous rank with no current riding-year RP. Exceptions (marriage 6 months, death/hospitalisation, parenthood 9 months, accidents, armed services, exams 3 months) apply only when CS is paid on time.</p>
         </div>

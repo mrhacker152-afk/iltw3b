@@ -51,7 +51,7 @@ function RulesTable({ types }) {
       <CardHeader className="pb-3">
         <CardTitle className="text-base text-white">Exemption rules</CardTitle>
         <CardDescription className="text-gray-400">
-          For an exempted year, RP always stays 0: points are neither awarded nor cut, and rank points update automatically once approved. Club subscription has no exemption and must be paid on time for every month. Members who join in December get no negative RP for their joining year. New joinees can choose &quot;New Joinee&quot; and enter their date of joining: negative RP marks are then cancelled from the joining month to 31 December of that year, and rank points update automatically once approved.
+          For an exempted year, RP always stays 0: points are neither awarded nor cut, and rank points update automatically once approved. Club subscription has no exemption and must be paid on time for every month. New joinees can choose &quot;New Joinee&quot; and enter their date of joining: negative RP marks are then cancelled from the joining month to 31 December of that year, and rank points update automatically once approved.
         </CardDescription>
       </CardHeader>
       <CardContent>
