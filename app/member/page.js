@@ -6,7 +6,7 @@ import {
   User, Mail, Phone, Bike, MapPin, Shield, Award, Calendar,
   LogOut, Upload, CheckCircle, XCircle, Clock,
   TrendingUp, Eye, EyeOff, RefreshCw, Home, Settings, BarChart3, FileText, AlertCircle,
-  MessageCircle, Send, Camera, Link, ExternalLink, Circle, Trophy, Trash2, Plus, Users, Instagram, Facebook, Youtube, Globe, Image as ImageIcon, Wallet, ClipboardCheck, ShieldCheck
+  MessageCircle, Send, Camera, Link, ExternalLink, Circle, Trophy, Trash2, Plus, Users, Instagram, Facebook, Youtube, Globe, Image as ImageIcon, Wallet, ClipboardCheck, ShieldCheck, Vote
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -20,6 +20,9 @@ import { toast } from 'sonner'
 import dynamic from 'next/dynamic'
 import { storageGet, storageSet, storageRemove, safeJsonParse } from '@/lib/safeStorage'
 import { useUrlTab } from '@/hooks/useUrlTab'
+import ChatCenter from '@/components/ChatCenter'
+import SaveAppButton from '@/components/SaveAppButton'
+import { writeChatCache, overviewCacheKey, threadCacheKey } from '@/lib/chatClientCache'
 import { clubToday, clubYear } from '@/lib/clubDate'
 
 const loadingCard = () => <p className="text-gray-400 p-4">Loading...</p>
@@ -28,6 +31,7 @@ const ClubSubscriptionTab = dynamic(() => import('@/components/ClubSubscriptionT
 const MemberScorecard = dynamic(() => import('@/components/MemberScorecard'), { ssr: false, loading: loadingCard })
 const ScorecardReviews = dynamic(() => import('@/components/ScorecardReviews'), { ssr: false, loading: loadingCard })
 const ExemptionCenter = dynamic(() => import('@/components/ExemptionCenter'), { ssr: false, loading: loadingCard })
+const ElectionCenter = dynamic(() => import('@/components/ElectionCenter'), { ssr: false, loading: loadingCard })
 
 const LOGO_URL = '/iltmc-logo.png'
 
@@ -1248,495 +1252,7 @@ function AttendanceTab({ token }) {
 
 // Lightweight live chat: one SSE stream for messages + presence, no polling.
 function ChatTab({ token, profile }) {
-  const [contacts, setContacts] = useState([])
-  const [conversations, setConversations] = useState([])
-  const [online, setOnline] = useState({})
-  const [selectedPartner, setSelectedPartner] = useState(null)
-  const [messages, setMessages] = useState([])
-  const [newMessage, setNewMessage] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [sending, setSending] = useState(false)
-  const [connected, setConnected] = useState(false)
-  const [viewMode, setViewMode] = useState('conversations')
-  const [searchQuery, setSearchQuery] = useState('')
-  const messagesEndRef = useRef(null)
-  const partnerRef = useRef(null)
-  const contactsRef = useRef([])
-  const myId = profile?.id || null
-
-  const partnerKey = selectedPartner?.id || ''
-  partnerRef.current = partnerKey
-  contactsRef.current = contacts
-
-  const fetchJson = useCallback(async (url, options) => {
-    const res = await fetch(url, {
-      ...options,
-      headers: { Authorization: `Bearer ${token}`, ...(options?.headers || {}) },
-      cache: 'no-store',
-    })
-    if (!res.ok) throw new Error(`Request failed (${res.status})`)
-    return res.json()
-  }, [token])
-
-  useEffect(() => {
-    let cancelled = false
-    const load = async () => {
-      try {
-        const [c, v] = await Promise.all([
-          fetchJson('/api/chat/contacts'),
-          fetchJson('/api/chat/conversations'),
-        ])
-        if (cancelled) return
-        setContacts(c.contacts || [])
-        setConversations(v.conversations || [])
-      } catch (e) { /* transient */ } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-    load()
-    const interval = setInterval(load, 20000)
-    return () => { cancelled = true; clearInterval(interval) }
-  }, [fetchJson])
-
-  // One SSE stream (fetch + reader so the auth header is sent) replaces all message and presence polling.
-  useEffect(() => {
-    if (!token) return
-    let stopped = false
-    let controller = null
-    let retryTimer = null
-    let retry = 0
-    let since = new Date(Date.now() - 2000).toISOString()
-
-    const handleFrame = (raw) => {
-      let event = 'message'
-      const dataLines = []
-      for (const line of raw.split('\n')) {
-        if (!line || line.startsWith(':')) continue
-        if (line.startsWith('event:')) event = line.slice(6).trim()
-        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
-      }
-      if (!dataLines.length) return
-      let data
-      try { data = JSON.parse(dataLines.join('\n')) } catch (err) { return }
-      if (!data || data.v !== 1) return
-      if (typeof data.t === 'number') since = new Date(data.t).toISOString()
-      if (event === 'presence') {
-        const map = {}
-        for (const row of data.online || []) map[row.id] = true
-        setOnline(map)
-      } else if (event === 'message') {
-        const msg = data.message
-        if (!msg) return
-        const involvesMe = msg.senderId === myId || msg.receiverId === myId
-        if (!involvesMe) return
-        const partnerId = msg.senderId === myId ? msg.receiverId : msg.senderId
-        const known = contactsRef.current.find((c) => c.id === partnerId)
-        setConversations((prev) => {
-          const idx = prev.findIndex((c) => c.partnerId === partnerId)
-          const updated = idx >= 0 ? [...prev] : [{
-            partnerId,
-            partnerName: known?.name || msg.senderName || 'Member',
-            partnerRoadName: known?.roadName || '',
-            partnerPicture: known?.picture || '',
-            lastMessage: msg.message,
-            lastMessageTime: msg.createdAt,
-            unreadCount: 0,
-            unread: 0,
-          }, ...prev]
-          const conv = { ...updated[idx >= 0 ? idx : 0] }
-          conv.lastMessage = msg.message
-          conv.lastMessageTime = msg.createdAt
-          if (msg.receiverId === myId && !msg.read && partnerRef.current !== partnerId) {
-            conv.unreadCount = (conv.unreadCount || 0) + 1
-            conv.unread = conv.unreadCount
-          }
-          updated[idx >= 0 ? idx : 0] = conv
-          return updated
-        })
-        if (partnerRef.current === partnerId) {
-          setMessages((prev) => {
-            const existingIndex = prev.findIndex((m) => m.id === msg.id || (msg.clientId && m.clientId === msg.clientId))
-            if (existingIndex >= 0) {
-              if (prev[existingIndex].pending) {
-                const copy = [...prev]
-                copy[existingIndex] = { ...msg, pending: false }
-                return copy
-              }
-              return prev
-            }
-            const next = [...prev, msg]
-            next.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
-            return next
-          })
-        }
-      }
-    }
-
-    const connect = async () => {
-      if (stopped) return
-      controller = new AbortController()
-      try {
-        const res = await fetch(`/api/chat/stream?since=${encodeURIComponent(since)}`, {
-          headers: { Authorization: `Bearer ${token}` },
-          cache: 'no-store',
-          signal: controller.signal,
-        })
-        if (!res.ok || !res.body) throw new Error(`stream ${res.status}`)
-        setConnected(true)
-        retry = 0
-        const reader = res.body.getReader()
-        const decoder = new TextDecoder()
-        let buffer = ''
-        for (;;) {
-          const { value, done } = await reader.read()
-          if (done) break
-          buffer += decoder.decode(value, { stream: true })
-          let idx
-          while ((idx = buffer.indexOf('\n\n')) !== -1) {
-            const raw = buffer.slice(0, idx)
-            buffer = buffer.slice(idx + 2)
-            handleFrame(raw)
-          }
-          if (buffer.length > 1024 * 1024) buffer = ''
-        }
-      } catch (err) { /* network drop or abort: reconnect below */ }
-      if (stopped) return
-      setConnected(false)
-      retry = Math.min(retry + 1, 6)
-      retryTimer = setTimeout(connect, Math.min(500 * 2 ** retry, 15000))
-    }
-    connect()
-    return () => {
-      stopped = true
-      if (retryTimer) clearTimeout(retryTimer)
-      if (controller) controller.abort()
-    }
-  }, [token, myId])
-
-  // Load the thread whenever a partner is picked (also marks their messages read).
-  useEffect(() => {
-    if (!partnerKey) return
-    let cancelled = false
-    setMessages([])
-    fetchJson(`/api/chat/messages/${encodeURIComponent(partnerKey)}`)
-      .then((data) => {
-        if (cancelled) return
-        setMessages(data.messages || [])
-        if (data.partner) {
-          setSelectedPartner((prev) => (prev && prev.id === data.partner.id ? { ...prev, ...data.partner } : prev))
-        }
-        setConversations((prev) => prev.map((c) => (c.partnerId === partnerKey ? { ...c, unreadCount: 0, unread: 0 } : c)))
-      })
-      .catch(() => {})
-    return () => { cancelled = true }
-  }, [partnerKey, fetchJson])
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
-
-  const handleSendMessage = async (e) => {
-    e.preventDefault()
-    const text = newMessage.trim()
-    if (!text || !selectedPartner) return
-    const clientId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`
-    const optimistic = {
-      id: clientId,
-      clientId,
-      senderId: myId,
-      receiverId: selectedPartner.id,
-      senderName: profile?.name || 'Me',
-      message: text,
-      read: false,
-      createdAt: new Date().toISOString(),
-      pending: true,
-    }
-    setMessages((prev) => [...prev, optimistic])
-    setNewMessage('')
-    setSending(true)
-    try {
-      const data = await fetchJson('/api/chat/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ receiverId: selectedPartner.id, message: text, clientId }),
-      })
-      if (data?.message) {
-        setMessages((prev) => prev.map((m) => (m.clientId === clientId ? { ...data.message, pending: false } : m)))
-      }
-    } catch (error) {
-      setMessages((prev) => prev.filter((m) => m.clientId !== clientId))
-      setNewMessage(text)
-      toast.error('Failed to send message')
-    }
-    setSending(false)
-  }
-
-  const lastSeenText = (iso) => {
-    if (!iso) return 'Offline'
-    const diff = Date.now() - new Date(iso).getTime()
-    if (diff < 2 * 60 * 1000) return 'Last seen just now'
-    if (diff < 60 * 60 * 1000) return `Last seen ${Math.floor(diff / 60000)} min ago`
-    if (diff < 24 * 60 * 60 * 1000) return `Last seen ${Math.floor(diff / 3600000)} hr ago`
-    return `Last seen ${new Date(iso).toLocaleDateString()}`
-  }
-
-  const query = searchQuery.trim().toLowerCase()
-  const filteredContacts = contacts.filter((m) =>
-    !query ||
-    m.name?.toLowerCase().includes(query) ||
-    m.roadName?.toLowerCase().includes(query)
-  )
-  const onlineContacts = filteredContacts.filter((m) => online[m.id])
-  const offlineContacts = filteredContacts.filter((m) => !online[m.id])
-  const totalUnread = conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0)
-
-  const renderMemberRow = (member, isConversation, conv) => (
-    <button
-      key={`${isConversation ? 'c' : 'm'}-${member.id}`}
-      onClick={() => {
-        setSelectedPartner({
-          id: member.id,
-          name: isConversation ? conv.partnerName : member.name,
-          roadName: isConversation ? conv.partnerRoadName : member.roadName,
-          picture: isConversation ? conv.partnerPicture : member.picture,
-        })
-        if (!isConversation) setViewMode('members')
-      }}
-      className={`w-full p-3 border-b border-zinc-800 hover:bg-zinc-800/50 text-left transition-colors ${
-        selectedPartner?.id === member.id ? 'bg-zinc-800/50' : ''
-      }`}
-    >
-      <div className="flex items-center gap-3">
-        <div className="relative flex-shrink-0">
-          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-red-600 to-red-800 flex items-center justify-center text-sm overflow-hidden">
-            {(isConversation ? conv.partnerPicture : member.picture) ? (
-              <img
-                src={isConversation ? conv.partnerPicture : member.picture}
-                alt={isConversation ? conv.partnerName : member.name}
-                className="w-full h-full object-cover"
-                loading="lazy"
-              />
-            ) : (
-              (isConversation ? conv.partnerName : member.name)?.charAt(0) || '?'
-            )}
-          </div>
-          <span
-            className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-zinc-900 ${
-              online[member.id] ? 'bg-green-500' : 'bg-zinc-600'
-            }`}
-            aria-label={online[member.id] ? 'Online' : 'Offline'}
-          />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <p className="font-medium truncate text-sm">{isConversation ? conv.partnerName : member.name}</p>
-            {isConversation && conv.unreadCount > 0 ? (
-              <Badge className="bg-red-600 text-xs">{conv.unreadCount}</Badge>
-            ) : null}
-          </div>
-          {(isConversation ? conv.partnerRoadName : member.roadName) && (
-            <p className="text-xs text-red-500 truncate">&quot;{isConversation ? conv.partnerRoadName : member.roadName}&quot;</p>
-          )}
-          {isConversation ? (
-            <p className="text-xs text-gray-400 truncate">{conv.lastMessage}</p>
-          ) : (
-            <p className="text-xs text-gray-400 truncate">
-              {online[member.id] ? 'Online' : member.rank || 'Offline'}
-            </p>
-          )}
-        </div>
-      </div>
-    </button>
-  )
-
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold" style={{ fontFamily: 'Oswald, sans-serif' }}>
-          <MessageCircle className="inline text-red-500 mr-2" size={32} />
-          Member Chat
-        </h1>
-        <p className="text-gray-400 flex items-center gap-2">
-          Connect with fellow club members
-          <span className={`inline-flex items-center gap-1 text-xs ${connected ? 'text-green-500' : 'text-yellow-500'}`}>
-            <span className={`w-2 h-2 rounded-full ${connected ? 'bg-green-500' : 'bg-yellow-500'}`} />
-            {connected ? 'Live' : 'Reconnecting…'}
-          </span>
-          {totalUnread > 0 ? <span className="text-xs text-red-500">· {totalUnread} unread</span> : null}
-        </p>
-      </div>
-
-      <Card className="bg-zinc-900/50 border-zinc-800">
-        <CardContent className="p-0">
-          <div className="flex h-[600px]">
-            {/* Sidebar - Chats or Members List */}
-            <div className="w-1/3 border-r border-zinc-800 flex flex-col">
-              <div className="p-2 border-b border-zinc-800 flex gap-2">
-                <button
-                  onClick={() => setViewMode('conversations')}
-                  className={`flex-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    viewMode === 'conversations' ? 'bg-red-600 text-white' : 'bg-zinc-800 text-gray-400 hover:bg-zinc-700'
-                  }`}
-                >
-                  Chats
-                  {totalUnread > 0 && <Badge className="ml-2 bg-zinc-900">{totalUnread}</Badge>}
-                </button>
-                <button
-                  onClick={() => setViewMode('members')}
-                  className={`flex-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                    viewMode === 'members' ? 'bg-red-600 text-white' : 'bg-zinc-800 text-gray-400 hover:bg-zinc-700'
-                  }`}
-                >
-                  Members
-                  <Badge className="ml-2 bg-green-600">{onlineContacts.length} online</Badge>
-                </button>
-              </div>
-
-              <div className="p-3 border-b border-zinc-800">
-                <Input
-                  placeholder="Search members..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="bg-zinc-800 border-zinc-700 text-sm"
-                />
-              </div>
-
-              <ScrollArea className="flex-1">
-                {viewMode === 'conversations' && (
-                  <>
-                    {loading ? (
-                      <p className="text-center p-4 text-gray-400">Loading...</p>
-                    ) : conversations.length > 0 ? (
-                      conversations.map((conv) => renderMemberRow(
-                        { id: conv.partnerId, name: conv.partnerName },
-                        true,
-                        conv
-                      ))
-                    ) : (
-                      <div className="text-center p-8 text-gray-400">
-                        <MessageCircle size={48} className="mx-auto mb-3 opacity-30" />
-                        <p className="mb-2">No conversations yet</p>
-                        <p className="text-sm text-gray-400">Open &quot;Members&quot; to start chatting</p>
-                      </div>
-                    )}
-                  </>
-                )}
-
-                {viewMode === 'members' && (
-                  <>
-                    {loading ? (
-                      <p className="text-center p-4 text-gray-400">Loading...</p>
-                    ) : (
-                      <>
-                        <p className="px-3 pt-3 pb-1 text-xs uppercase tracking-wide text-green-500">
-                          Online ({onlineContacts.length})
-                        </p>
-                        {onlineContacts.length > 0 ? (
-                          onlineContacts.map((m) => renderMemberRow(m, false))
-                        ) : (
-                          <p className="text-center p-3 text-xs text-gray-500">No one else is online right now</p>
-                        )}
-                        {offlineContacts.length > 0 && (
-                          <>
-                            <p className="px-3 pt-3 pb-1 text-xs uppercase tracking-wide text-gray-500">
-                              Offline ({offlineContacts.length})
-                            </p>
-                            {offlineContacts.map((m) => renderMemberRow(m, false))}
-                          </>
-                        )}
-                        {!onlineContacts.length && !offlineContacts.length && (
-                          <p className="text-center p-4 text-gray-400">
-                            {query ? 'No members found' : 'No members available'}
-                          </p>
-                        )}
-                      </>
-                    )}
-                  </>
-                )}
-              </ScrollArea>
-            </div>
-
-            {/* Messages Area */}
-            <div className="flex-1 flex flex-col">
-              {selectedPartner ? (
-                <>
-                  <div className="p-4 border-b border-zinc-800 flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-red-600 to-red-800 flex items-center justify-center text-sm overflow-hidden">
-                      {selectedPartner.picture ? (
-                        <img src={selectedPartner.picture} alt={selectedPartner.name} className="w-full h-full object-cover" />
-                      ) : (
-                        selectedPartner.name?.charAt(0) || '?'
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div>
-                        <p className="font-medium">{selectedPartner.name}</p>
-                        {selectedPartner.roadName && (
-                          <p className="text-xs text-red-500">&quot;{selectedPartner.roadName}&quot;</p>
-                        )}
-                        <p className={`text-xs ${online[selectedPartner.id] ? 'text-green-500' : 'text-gray-400'}`}>
-                          {online[selectedPartner.id] ? 'Online' : lastSeenText(selectedPartner.lastSeen)}
-                        </p>
-                      </div>
-                      <span
-                        className={`w-2.5 h-2.5 rounded-full ${online[selectedPartner.id] ? 'bg-green-500' : 'bg-zinc-600'}`}
-                        aria-label={online[selectedPartner.id] ? 'Online' : 'Offline'}
-                      />
-                    </div>
-                  </div>
-
-                  <ScrollArea className="flex-1 p-4">
-                    <div className="space-y-3">
-                      {messages.map((msg) => {
-                        const isMe = msg.senderId === myId
-                        return (
-                          <div key={msg.clientId || msg.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
-                            <div className={`max-w-[70%] rounded-lg p-3 ${
-                              isMe ? 'bg-red-600 text-white' : 'bg-zinc-800 text-white'
-                            } ${msg.pending ? 'opacity-60' : ''}`}>
-                              <p className="text-sm break-words">{msg.message}</p>
-                              <p className="text-xs mt-1 opacity-70">
-                                {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                {isMe ? (msg.read ? ' · Read' : msg.pending ? ' · Sending…' : ' · Sent') : ''}
-                              </p>
-                            </div>
-                          </div>
-                        )
-                      })}
-                      <div ref={messagesEndRef} />
-                    </div>
-                  </ScrollArea>
-
-                  <form onSubmit={handleSendMessage} className="p-4 border-t border-zinc-800">
-                    <div className="flex gap-2">
-                      <Input
-                        value={newMessage}
-                        onChange={(e) => setNewMessage(e.target.value)}
-                        placeholder="Type a message..."
-                        className="bg-zinc-800 border-zinc-700"
-                        disabled={sending}
-                        maxLength={2000}
-                      />
-                      <Button type="submit" className="bg-red-600 hover:bg-red-700" disabled={sending || !newMessage.trim()}>
-                        <Send size={16} />
-                      </Button>
-                    </div>
-                  </form>
-                </>
-              ) : (
-                <div className="flex-1 flex items-center justify-center text-gray-400">
-                  <div className="text-center">
-                    <MessageCircle size={48} className="mx-auto mb-3 opacity-50" />
-                    <p>Select a chat to start messaging</p>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-    </div>
-  )
+  return <ChatCenter token={token} profile={profile} />
 }
 
 // Password Tab
@@ -2440,6 +1956,7 @@ export default function MemberPortal() {
     { id: 'roadpoints', label: 'My Road Points', icon: Award },
     { id: 'clubsubscription', label: 'Club Subscription', icon: Wallet },
     { id: 'exemptions', label: 'Exemption', icon: ShieldCheck },
+    { id: 'voting', label: 'Voting', icon: Vote },
     ...(canManageSubs ? [{ id: 'subscriptions', label: 'Subscriptions', icon: Wallet }] : []),
     ...(canReviewCards ? [{ id: 'cardreviews', label: 'Scorecard Approvals', icon: ClipboardCheck }] : []),
     { id: 'weekend', label: 'Rides/Charity', icon: Bike },
@@ -2557,6 +2074,32 @@ export default function MemberPortal() {
     }
   }, [token, profile])
 
+  // Prefetch the chat list as soon as the portal opens so the Chat tab paints instantly
+  useEffect(() => {
+    if (!token || !profile?.id) return
+    let cancelled = false
+    fetch('/api/chat/overview', { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return
+        const conversations = data.conversations || []
+        writeChatCache(overviewCacheKey(profile.id), { contacts: data.contacts || [], conversations })
+        const newest = conversations[0]
+        if (!newest?.partnerId) return
+        return fetch(`/api/chat/messages/${encodeURIComponent(newest.partnerId)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((thread) => {
+            if (cancelled || !thread) return
+            writeChatCache(threadCacheKey(profile.id, newest.partnerId), (thread.messages || []).slice(-60))
+          })
+      })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [token, profile?.id])
+
   // Treasurer: show the Subscriptions tab (must be before early returns)
   useEffect(() => {
     if (token && profile && profile.approvalStatus !== 'pending') {
@@ -2652,6 +2195,9 @@ export default function MemberPortal() {
       </header>
 
       <div className="max-w-7xl mx-auto px-4 py-6">
+        <div className="flex justify-end mb-3">
+          <SaveAppButton />
+        </div>
         {/* Tabs */}
         <div className="flex gap-2 mb-6 overflow-x-auto pb-2">
           {tabs.map((tab) => (
@@ -2685,6 +2231,7 @@ export default function MemberPortal() {
         {activeTab === 'roadpoints' && <RoadPointsTab token={token} />}
         {activeTab === 'clubsubscription' && <ClubSubscriptionTab token={token} />}
         {activeTab === 'exemptions' && <ExemptionCenter token={token} mode="member" />}
+        {activeTab === 'voting' && <ElectionCenter token={token} mode="member" />}
         {activeTab === 'subscriptions' && canManageSubs && <SubscriptionManager token={token} isAdmin={false} />}
         {activeTab === 'weekend' && <WeekendRidesTab token={token} profile={profile} />}
         {activeTab === 'commune' && <MemberEventsTab token={token} />}

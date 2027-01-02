@@ -89,13 +89,13 @@ test('fixed events and distance rides mix riding and attending independently', (
   assert.equal(c.total, 4.85)
 })
 
-test('no mode awards 0 for mode rows; invalid modes and bad kilometres are sanitised; exempt year stays 0', () => {
+test('no mode awards 0 for mode rows; invalid modes and bad kilometres are sanitised; exempt year keeps kilometre RP', () => {
   assert.equal(calcScorecard({}, {}, {}, 2024, false, {}).total, -1.5)
   assert.deepEqual(sanitizeHistoricalModes({ nerm: 'riding', ilt_club: 'both', ilt_charity: 'riding', bad: 'riding' }), { nerm: 'riding' })
   const c = calcScorecard({}, {}, { intrastate_ride: -500 }, 2024, false, { nerm: 'both', intrastate_ride: 'riding' })
   assert.equal(c.total, -1.5)
   const ex = calcScorecard({}, { ilt_charity: 3, club_meeting: 2 }, { intrastate_ride: 4568 }, 2024, true, { nerm: 'riding', intrastate_ride: 'riding' })
-  assert.equal(ex.total, 0)
+  assert.equal(ex.total, 0.6852)
 })
 
 test('legacy saved historical cards without modes keep their old calculation', () => {

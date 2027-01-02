@@ -15,6 +15,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
 import { storageGet, storageRemove } from '@/lib/safeStorage'
+import SaveAppButton from '@/components/SaveAppButton'
 
 // Join / Interested responses need a signed-in member; guests are sent to the member sign-in.
 function useMemberRespond() {
@@ -130,8 +131,9 @@ function Navbar({ content }) {
                 {item.label}
               </a>
             ))}
+            <SaveAppButton className="ml-4" />
             <a href="/admin">
-              <Button variant="outline" className="ml-4 border-red-500 text-red-500 hover:bg-red-500 hover:text-white">
+              <Button variant="outline" className="ml-3 border-red-500 text-red-500 hover:bg-red-500 hover:text-white">
                 Admin
               </Button>
             </a>
@@ -164,6 +166,9 @@ function Navbar({ content }) {
                   {item.label}
                 </a>
               ))}
+              <div className="mt-2">
+                <SaveAppButton className="w-full" />
+              </div>
               <a href="/admin" className="block mt-2">
                 <Button variant="outline" className="w-full border-red-500 text-red-500">Admin</Button>
               </a>
@@ -1008,70 +1013,87 @@ function Footer({ content }) {
   }
 
   return (
-    <footer className="bg-black border-t border-zinc-800 py-16">
-      <div className="container mx-auto px-4">
-        <div className="grid md:grid-cols-4 gap-8 mb-12">
-          <div className="md:col-span-2">
-            <div className="flex items-center gap-3 mb-4">
-              <img src={branding.logo || LOGO_URL} alt="ILTMC" className="h-16 w-16" />
+    <footer className="relative bg-zinc-950 overflow-hidden">
+      <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-red-600 to-transparent" />
+      <div className="absolute -top-32 -left-32 w-96 h-96 rounded-full bg-red-600/10 blur-3xl pointer-events-none" />
+      <div className="container mx-auto px-4 pt-16 pb-6 relative">
+        <div className="grid gap-10 md:grid-cols-12 mb-12">
+          <div className="md:col-span-5">
+            <div className="flex items-center gap-4 mb-5">
+              <img src={branding.logo || LOGO_URL} alt="ILTMC" className="h-16 w-16 object-contain" />
               <div>
-                <p className="text-xl font-bold" style={{ fontFamily: 'Oswald, sans-serif' }}>{branding.clubFullName?.split(' ').slice(0, 2).join(' ') || 'INTREPIDUS LEONES'}</p>
-                <p className="text-red-500 text-sm">{branding.clubFullName?.split(' ').slice(2).join(' ') || 'Tripura Motorcycle Club'}</p>
+                <p className="text-2xl font-bold tracking-wide text-white" style={{ fontFamily: 'Oswald, sans-serif' }}>{branding.clubFullName?.split(' ').slice(0, 2).join(' ') || 'INTREPIDUS LEONES'}</p>
+                <p className="text-red-500 text-sm tracking-widest uppercase">{branding.clubFullName?.split(' ').slice(2).join(' ') || 'Tripura Motorcycle Club'}</p>
               </div>
             </div>
-            <p className="text-gray-400 mb-4 max-w-md">
+            <p className="text-gray-400 mb-6 max-w-md leading-relaxed">
               {footerContent.description || 'Brotherhood forged on the open road since 2013. United by the love of motorcycles and the spirit of adventure.'}
             </p>
-            <form onSubmit={handleNewsletter} className="flex gap-2">
+            <form onSubmit={handleNewsletter} className="flex gap-2 max-w-md">
               <Input
                 type="email"
                 placeholder="Subscribe to newsletter"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="bg-zinc-800 border-zinc-700"
+                className="bg-zinc-900 border-zinc-800 text-white placeholder:text-gray-500 focus-visible:ring-red-600"
               />
-              <Button type="submit" aria-label="Subscribe to newsletter" className="bg-red-600 hover:bg-red-700">
+              <Button type="submit" aria-label="Subscribe to newsletter" className="bg-red-600 hover:bg-red-700 shrink-0">
                 <Mail size={16} />
               </Button>
             </form>
           </div>
           
-          <div>
-            <h4 className="font-bold mb-4" style={{ fontFamily: 'Oswald, sans-serif' }}>QUICK LINKS</h4>
-            <ul className="space-y-2 text-gray-400">
+          <div className="md:col-span-3">
+            <h4 className="text-white font-bold tracking-widest text-sm mb-5" style={{ fontFamily: 'Oswald, sans-serif' }}>QUICK LINKS</h4>
+            <ul className="space-y-3 text-gray-400">
               {['Home', 'About', 'Members', 'Rides', 'Events', 'Contact'].map(link => (
                 <li key={link}>
-                  <a href={`#${link.toLowerCase()}`} className="hover:text-red-500 transition-colors">{link}</a>
+                  <a href={`#${link.toLowerCase()}`} className="inline-flex items-center gap-2 hover:text-red-500 transition-colors">
+                    <span className="h-1 w-1 rounded-full bg-red-600" />
+                    {link}
+                  </a>
                 </li>
               ))}
             </ul>
           </div>
           
-          <div>
-            <h4 className="font-bold mb-4" style={{ fontFamily: 'Oswald, sans-serif' }}>CHAPTERS</h4>
-            <ul className="space-y-2 text-gray-400">
-              <li>Agartala (Main)</li>
-              <li>Dharmanagar</li>
-              <li>Udaipur</li>
+          <div className="md:col-span-4">
+            <h4 className="text-white font-bold tracking-widest text-sm mb-5" style={{ fontFamily: 'Oswald, sans-serif' }}>CHAPTERS</h4>
+            <ul className="space-y-3 text-gray-400">
+              {['Agartala (Main)', 'Dharmanagar', 'Udaipur'].map(chapter => (
+                <li key={chapter} className="flex items-center gap-2">
+                  <MapPin size={14} className="text-red-500 shrink-0" />
+                  {chapter}
+                </li>
+              ))}
             </ul>
           </div>
         </div>
         
-        <div className="border-t border-zinc-800 pt-8 flex flex-col md:flex-row justify-between items-center gap-4">
-          <p className="text-gray-400 text-sm">
+        <div className="border-t border-zinc-800 pt-8 flex flex-col md:flex-row justify-between items-center gap-5">
+          <p className="text-gray-500 text-sm text-center md:text-left">
             {(footerContent.copyright || '© {year} ILTMC - Intrepidus Leones Tripura Motorcycle Club. All rights reserved.').replace('{year}', new Date().getFullYear())}
           </p>
-          <div className="flex gap-4">
+          <div className="flex items-center gap-3">
             {[
               { icon: Facebook, label: 'Facebook', link: socialLinks.facebook },
               { icon: Instagram, label: 'Instagram', link: socialLinks.instagram },
               { icon: Youtube, label: 'YouTube', link: socialLinks.youtube }
             ].map((item, i) => (
-              <a key={i} href={item.link || '#'} target={item.link ? '_blank' : '_self'} rel="noopener noreferrer" aria-label={item.label} className="text-gray-400 hover:text-red-500 transition-colors">
-                <item.icon size={20} />
+              <a key={i} href={item.link || '#'} target={item.link ? '_blank' : '_self'} rel="noopener noreferrer" aria-label={item.label} className="flex h-10 w-10 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900 text-gray-400 hover:text-white hover:border-red-600 hover:bg-red-600 transition-colors">
+                <item.icon size={18} />
               </a>
             ))}
           </div>
+        </div>
+
+        <div className="mt-4 pt-4 border-t border-zinc-900 text-center">
+          <p className="text-gray-500 text-xs leading-none">
+            Powered by{' '}
+            <a href="https://ixadigital.com" target="_blank" rel="noopener noreferrer" className="align-baseline text-xs leading-none font-normal text-red-500 hover:text-red-400 underline-offset-2 transition-colors">
+              IXA Digital
+            </a>
+          </p>
         </div>
       </div>
     </footer>

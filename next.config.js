@@ -1,5 +1,5 @@
 const nextConfig = {
-  allowedDevOrigins: ["*.vercel.run", "*.p1.mlaiworld.com"],
+  allowedDevOrigins: ["*.p3.mlaiworld.com", "*.vercel.run", "*.p1.mlaiworld.com"],
   output: 'standalone',
   images: {
     unoptimized: true,

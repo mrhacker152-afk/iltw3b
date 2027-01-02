@@ -198,3 +198,23 @@ test('VPS deploy package is a complete ready-to-upload bundle', async () => {
     assert.ok(entries.has('app/admin/page.js'), 'source app files missing')
   }
 })
+
+test('homepage uses the favicon URL saved in website content branding', async () => {
+  const faviconUrl = 'https://example.com/iltmc-test-favicon-32.png'
+  const col = db.collection('website_content')
+  const original = await col.findOne({ key: 'main' })
+  try {
+    await col.updateOne({ key: 'main' }, { $set: { 'branding.favicon': faviconUrl } }, { upsert: true })
+    const res = await fetch(`${BASE_URL}/`)
+    assert.equal(res.status, 200)
+    const html = await res.text()
+    assert.ok(html.includes(`href="${faviconUrl}"`), 'saved favicon URL is not rendered as a <link rel="icon">')
+  } finally {
+    if (original) {
+      const { _id, ...rest } = original
+      await col.replaceOne({ key: 'main' }, rest, { upsert: true })
+    } else {
+      await col.deleteOne({ key: 'main' })
+    }
+  }
+})

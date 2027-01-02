@@ -93,12 +93,12 @@ export default function MembersPage() {
   })
 
   // Group by position for leadership display
-  const EXEC_ORDER = ['President', 'Vice President', 'Secretary', 'Treasurer', 'Road Captain']
+  const EXEC_ORDER = ['President', 'Vice President', 'Secretary', 'Assistant Secretary', 'Treasurer', 'Road Captain']
   const leaders = filteredMembers
     .filter(m => EXEC_ORDER.includes(m.position))
     .sort((a, b) => EXEC_ORDER.indexOf(a.position) - EXEC_ORDER.indexOf(b.position))
   const regularMembers = filteredMembers.filter(m => 
-    !['President', 'Vice President', 'Secretary', 'Treasurer', 'Road Captain'].includes(m.position)
+    !EXEC_ORDER.includes(m.position)
   )
 
   const getRankBadge = (rankName) => {
@@ -226,7 +226,7 @@ export default function MembersPage() {
                         {/* Online Status Badge */}
                         {onlineStatus[member.id]?.isOnline && (
                           <div className="absolute top-2 right-2">
-                            <div className="flex items-center gap-1 bg-green-600 text-white text-xs px-2 py-1 rounded-full">
+                            <div className="flex items-center gap-1 bg-green-700 text-white text-xs px-2 py-1 rounded-full">
                               <Circle size={6} fill="white" className="animate-pulse" />
                               Online
                             </div>

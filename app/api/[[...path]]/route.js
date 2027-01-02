@@ -16,10 +16,17 @@ import {
 } from '@/lib/chat'
 import {
   applyScorecardYearPolicy, NO_NEGATIVE_RP_FROM_YEAR, NO_NEGATIVE_RP_TO_YEAR, MIN_RIDE_YEAR,
-  calcScorecard, sanitizeHistoricalModes, isHistoricalScorecardYear, HISTORICAL_EVENT_RULES,
+  calcScorecard, sanitizeHistoricalModes, sanitizeExemptEvents, isHistoricalScorecardYear, HISTORICAL_EVENT_RULES,
   isAttendanceBlockKey, ATTENDANCE_BLOCK_RULES,
 } from '@/lib/scorecardPolicy'
 import { clubDateStr, clubToday, clubYear } from '@/lib/clubDate'
+import {
+  EXEC_POSITIONS, ELECTION_STATUSES,
+  positionForMember, positionLabel, isRegisteredMember, canManageElections,
+  electionPhase, validateBallot, tallyElection, validateTiebreak, votingDayFor,
+  electionVotingDay, isValidVotingDate, electionWindow, formatIstDateTime, parseElectionDateTime,
+  buildElectionArchive, electionWinners,
+} from '@/lib/electionPolicy'
 
 // MongoDB connection
 let client
@@ -591,12 +598,13 @@ function normalizeScorecardInput(rules, year, countsIn, kmIn, modesIn) {
   for (const d of rules.distance) km[d.key] = Math.min(Math.max(0, Number(kmIn?.[d.key]) || 0), 1000000)
   return { historical: false, counts, km, modes: undefined }
 }
-async function applyScorecard(db, member, year, countsIn, kmIn, actorId, rulesIn, modesIn) {
+async function applyScorecard(db, member, year, countsIn, kmIn, actorId, rulesIn, modesIn, exemptEventsIn) {
   const rules = rulesIn || await getScorecardRules(db)
   const input = normalizeScorecardInput(rules, year, countsIn, kmIn, modesIn)
   const exempt = (await exemptionYearSet(db, member.id)).has(year)
-  const calc = calcScorecard(rules, input.counts, input.km, year, exempt, input.historical ? input.modes : undefined)
   const old = await db.collection('rp_scorecards').findOne({ memberId: member.id, year })
+  const exemptEvents = sanitizeExemptEvents(rules, year, exemptEventsIn === undefined ? old?.exemptEvents : exemptEventsIn)
+  const calc = calcScorecard(rules, input.counts, input.km, year, exempt, input.historical ? input.modes : undefined, exemptEvents)
   const delta = round5(calc.total - (old ? old.total : 0))
   let after = typeof member.rankPoints === 'number' ? member.rankPoints : 0
   let rank = member.rank || ''
@@ -609,7 +617,7 @@ async function applyScorecard(db, member, year, countsIn, kmIn, actorId, rulesIn
     $set: {
       memberId: member.id, memberName: member.name, year, counts: input.counts, km: input.km,
       partsA: calc.partsA, partsB: calc.partsB, totalA: calc.totalA, totalB: calc.totalB, total: calc.total,
-      exempted: exempt, updatedAt: new Date(), updatedBy: actorId,
+      exempted: exempt, exemptEvents, updatedAt: new Date(), updatedBy: actorId,
     },
     $setOnInsert: { id: uuidv4(), createdAt: new Date() },
   }
@@ -658,7 +666,7 @@ async function buildMemberWorkbook(db, member) {
   ]
   let running = 0
   for (const c of cards) {
-    const calc = calcScorecard(rules, c.counts || {}, c.km || {}, c.year, exYears.has(c.year), c.modes)
+    const calc = calcScorecard(rules, c.counts || {}, c.km || {}, c.year, exYears.has(c.year), c.modes, c.exemptEvents)
     rows.push([`RIDE YEAR: 1 Jan ${c.year} - 31 Dec ${c.year}`])
     if (isHistoricalScorecardYear(c.year) && c.modes) {
       rows.push(['EVENTS', 'BY RIDING(Y/N)', 'KMS', 'JUST ATTENDING(Y/N)', 'KMS', "RP's"])
@@ -722,7 +730,7 @@ async function buildBulkWorkbook(db, members) {
     const head = ['Name', ...rules.milestones.map(r => `${r.name} (x)`), ...rules.distance.map(d => `${d.name} km`), 'RP(a)', 'RP(b)', 'Total ride point']
     const rows = [head]
     for (const c of list) {
-      const calc = calcScorecard(rules, c.counts || {}, c.km || {}, c.year, (exMap.get(c.memberId) || new Set()).has(c.year), c.modes)
+      const calc = calcScorecard(rules, c.counts || {}, c.km || {}, c.year, (exMap.get(c.memberId) || new Set()).has(c.year), c.modes, c.exemptEvents)
       rows.push([byId[c.memberId]?.name || c.memberName || '', ...rules.milestones.map(r => c.counts?.[r.key] || 0), ...rules.distance.map(d => c.km?.[d.key] || 0), calc.totalA, calc.totalB, calc.total])
     }
     XLSX.utils.book_append_sheet(wb, withWidths(XLSX.utils.aoa_to_sheet(rows), [28, ...head.slice(1).map(() => 16)]), safeSheetName(sheetName))
@@ -735,7 +743,7 @@ async function buildBulkWorkbook(db, members) {
       const rows = [['Name', 'EVENTS', 'BY RIDING(Y/N)', 'KMS', 'JUST ATTENDING(Y/N)', 'KMS', "RP's"]]
       for (const c of splitCards) {
         const name = byId[c.memberId]?.name || c.memberName || ''
-        const calc = calcScorecard(rules, c.counts || {}, c.km || {}, c.year, (exMap.get(c.memberId) || new Set()).has(c.year), c.modes)
+        const calc = calcScorecard(rules, c.counts || {}, c.km || {}, c.year, (exMap.get(c.memberId) || new Set()).has(c.year), c.modes, c.exemptEvents)
         let first = true
         for (const row of HISTORICAL_EVENT_RULES) {
           const mode = c.modes[row.key] === 'riding' || c.modes[row.key] === 'attending' ? c.modes[row.key] : ''
@@ -768,6 +776,26 @@ const xlsxResponse = (wb, filename) => {
     'Content-Disposition': `attachment; filename="${filename}"`,
     'Cache-Control': 'no-store'
   } })
+}
+
+// After voting is closed: give every decided winner their executive role on their member
+// profile (shown publicly in the members tab) and store the year's archive record.
+async function syncElectionOutcome(db, election, now = new Date()) {
+  if (!election || election.status !== 'closed') return null
+  const votes = await db.collection('election_votes').find({ electionId: election.id }).toArray()
+  const ids = new Set()
+  for (const v of votes) { ids.add(v.voterId); ids.add(v.candidateId) }
+  const memberDocs = ids.size
+    ? await db.collection('members').find({ id: { $in: [...ids] } }).project({ _id: 0, id: 1, name: 1 }).toArray()
+    : []
+  const byId = new Map(memberDocs.map((m) => [m.id, m]))
+  const results = tallyElection(election, votes, byId)
+  const archive = buildElectionArchive(election, results, now)
+  for (const w of archive.winners) {
+    await db.collection('members').updateOne({ id: w.memberId }, { $set: { position: w.label, updatedAt: now } })
+  }
+  await db.collection('election_history').updateOne({ year: archive.year }, { $set: archive }, { upsert: true })
+  return archive
 }
 
 async function scorecardMembers(db) {
@@ -1264,7 +1292,7 @@ async function runInitializeDefaults(db) {
         const rule = rules.milestones.find(r => r.key === key)
         if (!rule || card.counts?.[key] === undefined) continue
         const oldPts = round5(Number(partsA[key]) || 0)
-        const newPts = card.exempted === true ? 0 : round5(calcScorecard({ milestones: [rule], distance: [] }, card.counts, {}, card.year, false).partsA[key] || 0)
+        const newPts = card.exempted === true || (card.exemptEvents || []).includes(key) ? 0 : round5(calcScorecard({ milestones: [rule], distance: [] }, card.counts, {}, card.year, false).partsA[key] || 0)
         if (newPts !== oldPts) { partsA[key] = newPts; delta = round5(delta + newPts - oldPts) }
       }
       if (delta === 0) continue
@@ -1326,7 +1354,7 @@ async function runInitializeDefaults(db) {
       const cardTotal = cardTotals.get(`${sub.memberId}:${sub.year}`)
       const newTotal = sub.status === 'approved' && cardTotal !== undefined
         ? cardTotal
-        : calcScorecard(rules, sub.counts || {}, sub.km || {}, sub.year, false, sub.modes).total
+        : calcScorecard(rules, sub.counts || {}, sub.km || {}, sub.year, false, sub.modes, sub.exemptEvents).total
       if (round5(Number(sub.total) || 0) !== newTotal) {
         await db.collection('scorecard_submissions').updateOne({ _id: sub._id }, { $set: { total: newTotal } })
       }
@@ -1445,6 +1473,9 @@ async function runInitializeDefaults(db) {
     ['chat_messages', { receiverId: 1, createdAt: -1 }],
     ['chat_messages', { senderId: 1, clientId: 1 }, { unique: true, partialFilterExpression: { clientId: { $type: 'string' } } }],
     ['members', { lastSeen: 1 }],
+    ['elections', { year: 1 }, { unique: true }],
+    ['election_votes', { electionId: 1, voterId: 1, position: 1 }, { unique: true }],
+    ['election_votes', { electionId: 1, position: 1 }],
   ]
   for (const [coll, keys, opts] of perfIndexes) {
     try {
@@ -2581,6 +2612,19 @@ async function handleRoute(request, { params }) {
         return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
       }
       return handleCORS(NextResponse.json({ v: CHAT_PROTOCOL_VERSION, conversations: await buildConversations(db, me) }))
+    }
+
+    // Chat: both lists in one round trip so the chat tab opens in a single request
+    if (route === '/chat/overview' && method === 'GET') {
+      const me = await resolveChatMember(db, await authenticateRequest(request))
+      if (!me) {
+        return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      }
+      const [contacts, conversations] = await Promise.all([
+        buildContacts(db, me),
+        buildConversations(db, me),
+      ])
+      return handleCORS(NextResponse.json({ v: CHAT_PROTOCOL_VERSION, contacts, conversations }))
     }
 
     // Chat: last 100 messages with one member (marks incoming messages read)
@@ -3784,12 +3828,14 @@ async function handleRoute(request, { params }) {
         const rules = await getScorecardRules(db)
         const input = normalizeScorecardInput(rules, year, b.counts, b.km, b.modes)
         const exempt = (await exemptionYearSet(db, member.id)).has(year)
-        const calc = calcScorecard(rules, input.counts, input.km, year, exempt, input.historical ? input.modes : undefined)
+        const existingCard = await db.collection('rp_scorecards').findOne({ memberId: member.id, year })
+        const exemptEvents = sanitizeExemptEvents(rules, year, b.exemptEvents === undefined ? (sub.exemptEvents ?? existingCard?.exemptEvents ?? []) : b.exemptEvents)
+        const calc = calcScorecard(rules, input.counts, input.km, year, exempt, input.historical ? input.modes : undefined, exemptEvents)
         let applied = null
-        if (sub.status === 'approved') applied = await applyScorecard(db, member, year, b.counts, b.km, user.id, rules, b.modes)
+        if (sub.status === 'approved') applied = await applyScorecard(db, member, year, b.counts, b.km, user.id, rules, b.modes, exemptEvents)
         const set = {
           counts: input.counts, km: input.km, total: calc.total,
-          partsA: calc.partsA, partsB: calc.partsB, totalA: calc.totalA, totalB: calc.totalB, exempted: exempt,
+          partsA: calc.partsA, partsB: calc.partsB, totalA: calc.totalA, totalB: calc.totalB, exempted: exempt, exemptEvents,
           updatedAt: new Date(), updatedBy: user.id, updatedByName: user.name || 'Admin',
         }
         if (input.historical) set.modes = input.modes
@@ -5437,8 +5483,13 @@ async function handleRoute(request, { params }) {
         }
         const input = normalizeScorecardInput(rules, requestedYear, b.counts, b.km, b.modes)
         const exSet = await exemptionYearSet(db, me.id)
-        const calc = calcScorecard(rules, input.counts, input.km, requestedYear, exSet.has(requestedYear), input.historical ? input.modes : undefined)
-        const setDoc = { memberId: me.id, memberName: me.name, year: requestedYear, counts: input.counts, km: input.km, total: calc.total, status: 'pending', note: '', submittedAt: new Date() }
+        const [existingSub, existingCard] = await Promise.all([
+          db.collection('scorecard_submissions').findOne({ memberId: me.id, year: requestedYear }),
+          db.collection('rp_scorecards').findOne({ memberId: me.id, year: requestedYear }),
+        ])
+        const exemptEvents = sanitizeExemptEvents(rules, requestedYear, existingSub?.exemptEvents ?? existingCard?.exemptEvents ?? [])
+        const calc = calcScorecard(rules, input.counts, input.km, requestedYear, exSet.has(requestedYear), input.historical ? input.modes : undefined, exemptEvents)
+        const setDoc = { memberId: me.id, memberName: me.name, year: requestedYear, counts: input.counts, km: input.km, total: calc.total, status: 'pending', note: '', submittedAt: new Date(), exemptEvents }
         const unsetDoc = { reviewedBy: '', reviewedByName: '', reviewedAt: '' }
         if (input.historical) setDoc.modes = input.modes
         else unsetDoc.modes = ''
@@ -5451,13 +5502,13 @@ async function handleRoute(request, { params }) {
       }
       const cards = await db.collection('rp_scorecards').find({ memberId: me.id }).sort({ year: -1 }).toArray()
       const subs = await db.collection('scorecard_submissions').find({ memberId: me.id }).sort({ year: -1 }).toArray()
-      const shapeSub = (sub) => ({ year: sub.year, status: sub.status, counts: sub.counts, km: sub.km, modes: sub.modes || null, total: sub.total, note: sub.note || '', submittedAt: sub.submittedAt, reviewedByName: sub.reviewedByName || '', reviewedAt: sub.reviewedAt || null })
+      const shapeSub = (sub) => ({ year: sub.year, status: sub.status, counts: sub.counts, km: sub.km, modes: sub.modes || null, total: sub.total, note: sub.note || '', submittedAt: sub.submittedAt, reviewedByName: sub.reviewedByName || '', reviewedAt: sub.reviewedAt || null, exemptEvents: sanitizeExemptEvents(rules, sub.year, sub.exemptEvents) })
       const submissions = subs.map(shapeSub)
       return handleCORS(NextResponse.json({
         currentYear, rules: { milestones: rules.milestones, distance: rules.distance },
         historicalRules: HISTORICAL_EVENT_RULES,
         rankPoints: typeof me.rankPoints === 'number' ? me.rankPoints : 0, rank: me.rank || '',
-        cards: cards.map(c => ({ year: c.year, counts: c.counts, km: c.km, modes: c.modes || null, partsA: c.partsA, partsB: c.partsB, totalA: c.totalA, totalB: c.totalB, total: c.total, exempted: !!c.exempted })),
+        cards: cards.map(c => ({ year: c.year, counts: c.counts, km: c.km, modes: c.modes || null, partsA: c.partsA, partsB: c.partsB, totalA: c.totalA, totalB: c.totalB, total: c.total, exempted: !!c.exempted, exemptEvents: sanitizeExemptEvents(rules, c.year, c.exemptEvents) })),
         exemptYears: [...(await exemptionYearSet(db, me.id))],
         submissions,
         submission: submissions.find(s => s.year === currentYear) || null
@@ -5489,10 +5540,11 @@ async function handleRoute(request, { params }) {
           const m = memberById[sb.memberId]
           if (!m) continue
           const card = cardByMemberYear[`${sb.memberId}:${sb.year}`]
-          const c = calcScorecard(rules, sb.counts, sb.km, sb.year, (exMap.get(sb.memberId) || new Set()).has(sb.year), sb.modes)
+          const exemptEvents = sanitizeExemptEvents(rules, sb.year, sb.exemptEvents ?? card?.exemptEvents ?? [])
+          const c = calcScorecard(rules, sb.counts, sb.km, sb.year, (exMap.get(sb.memberId) || new Set()).has(sb.year), sb.modes, exemptEvents)
           out.push({
             id: sb.id, year: sb.year, member: scorecardMemberView(db, m), counts: sb.counts, km: sb.km, modes: sb.modes || null, partsA: c.partsA, partsB: c.partsB,
-            total: c.total, previousTotal: card ? card.total : null, submittedAt: sb.submittedAt, own: rv.memberId === m.id
+            total: c.total, previousTotal: card ? card.total : null, submittedAt: sb.submittedAt, own: rv.memberId === m.id, exemptEvents
           })
         }
         return handleCORS(NextResponse.json({ rules: { milestones: rules.milestones, distance: rules.distance }, historicalRules: HISTORICAL_EVENT_RULES, submissions: out, role: rv.role }))
@@ -5506,7 +5558,7 @@ async function handleRoute(request, { params }) {
         const action = path[2]
         const stamp = { reviewedBy: rv.id, reviewedByName: rv.name, reviewedAt: new Date() }
         if (action === 'approve') {
-          const res = await applyScorecard(db, m, sb.year, sb.counts, sb.km, rv.id, undefined, sb.modes)
+          const res = await applyScorecard(db, m, sb.year, sb.counts, sb.km, rv.id, undefined, sb.modes, sb.exemptEvents)
           await db.collection('scorecard_submissions').updateOne({ id: sb.id }, { $set: { status: 'approved', note: '', ...stamp } })
           return handleCORS(NextResponse.json({ message: `Approved. ${res.message}` }))
         }
@@ -5565,7 +5617,7 @@ async function handleRoute(request, { params }) {
             id: m.id, name: m.name, roadName: m.roadName || '', position: m.position || '', status: m.status || '',
             rank: m.rank || '', rankPoints: typeof m.rankPoints === 'number' ? m.rankPoints : 0,
             exempted,
-            card: c ? { counts: c.counts || {}, km: c.km || {}, modes: c.modes || null, total: c.total, updatedAt: c.updatedAt } : null
+            card: c ? { counts: c.counts || {}, km: c.km || {}, modes: c.modes || null, exemptEvents: sanitizeExemptEvents(rules, year, c.exemptEvents), total: c.total, updatedAt: c.updatedAt } : null
           }
         }).sort((a, b) => String(a.name).localeCompare(String(b.name)))
         const rdoc = await db.collection('scorecard_rules').findOne({ id: 'main' })
@@ -5579,7 +5631,7 @@ async function handleRoute(request, { params }) {
         if (!year || year < MIN_RIDE_YEAR || year > 2100) return bad(`Choose a valid ride year (${MIN_RIDE_YEAR} onwards)`)
         const m = await db.collection('members').findOne({ id: memberId })
         if (!m) return bad('Member not found', 404)
-        const res = await applyScorecard(db, m, year, b.counts, b.km, user.id, undefined, b.modes)
+        const res = await applyScorecard(db, m, year, b.counts, b.km, user.id, undefined, b.modes, b.exemptEvents)
         return handleCORS(NextResponse.json(res))
       }
       if (route.startsWith('/admin/scorecard/') && method === 'DELETE') {
@@ -5593,6 +5645,335 @@ async function handleRoute(request, { params }) {
         return handleCORS(NextResponse.json({ message: `${year} scorecard removed and its points reversed` }))
       }
       return bad('Not found', 404)
+    }
+
+    // ==================== YEARLY EXECUTIVE ELECTIONS ====================
+    if ((route === '/elections' || route.startsWith('/elections/')) && method === 'GET') {
+      const u = await authenticateRequest(request)
+      if (!u) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      if (!['super_admin', 'admin', 'member'].includes(u.role)) {
+        return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 403 }))
+      }
+      let electionActor = null
+      if (['super_admin', 'admin'].includes(u.role)) {
+        electionActor = { role: 'admin', id: u.id, name: u.name || 'Admin' }
+      } else {
+        const member = await db.collection('members').findOne({ accountId: u.id })
+        if (member) electionActor = { role: 'member', id: member.id, member, name: member.name || 'Member' }
+      }
+      if (!electionActor) return handleCORS(NextResponse.json({ error: 'Profile not found' }, { status: 404 }))
+      const now = new Date()
+      const canManage = canManageElections(electionActor)
+
+      const presentElection = async (election) => {
+        const votes = await db.collection('election_votes').find({ electionId: election.id }).toArray()
+        const memberIds = new Set()
+        for (const ids of Object.values(election.candidates || {})) for (const id of ids || []) memberIds.add(id)
+        for (const v of votes) { memberIds.add(v.voterId); memberIds.add(v.candidateId) }
+        const memberDocs = memberIds.size
+          ? await db.collection('members').find({ id: { $in: [...memberIds] } })
+              .project({ _id: 0, id: 1, name: 1, roadName: 1, chapter: 1, position: 1 }).toArray()
+          : []
+        const byId = new Map(memberDocs.map((m) => [m.id, m]))
+        const phase = electionPhase(election, now)
+        const window = electionWindow(election)
+        const myBallot = {}
+        if (electionActor.role === 'member') {
+          for (const v of votes) if (v.voterId === electionActor.id) myBallot[v.position] = v.candidateId
+        }
+        const overview = EXEC_POSITIONS.map((p) => ({ key: p.key, label: p.label }))
+        return {
+          id: election.id,
+          year: election.year,
+          status: election.status,
+          phase,
+          votingDate: electionVotingDay(election),
+          isDefaultVotingDate: !isValidVotingDate(election.votingDate),
+          votingStartAt: window.start.toISOString(),
+          votingEndAt: window.end.toISOString(),
+          votingStartLabel: formatIstDateTime(window.start),
+          votingEndLabel: formatIstDateTime(window.end),
+          publishedAt: election.publishedAt || null,
+          closedAt: election.closedAt || null,
+          updatedAt: election.updatedAt || null,
+          positions: overview,
+          myBallot,
+          // Results are published to members only after voting is closed; the admin, President
+          // and Vice President see the live voting ratio and each voter's name at all times.
+          results: (canManage || phase === 'closed') ? tallyElection(election, votes, byId).map((seat) => ({
+            ...seat,
+            candidates: seat.candidates.map((c) => {
+              const m = byId.get(c.id)
+              return { ...c, position: m?.position || '', roadName: m?.roadName || '', chapter: m?.chapter || '' }
+            }),
+          })) : null,
+          turnout: (canManage || phase === 'closed') ? await (async () => {
+            const voted = new Set(votes.map((v) => v.voterId)).size
+            const eligible = (await db.collection('members').find({ memberType: 'member' }).project({ _id: 0, id: 1, memberType: 1, approvalStatus: 1 }).toArray())
+              .filter(isRegisteredMember).length
+            return { voted, eligible, percent: eligible > 0 ? Math.round((voted / eligible) * 1000) / 10 : 0 }
+          })() : null,
+        }
+      }
+
+      const all = await db.collection('elections').find({}).sort({ year: -1 }).toArray()
+      const visible = canManage ? all : all.filter((e) => e.status !== 'draft')
+      const voteTotals = await db.collection('election_votes').aggregate([
+        { $group: { _id: '$electionId', count: { $sum: 1 } } },
+      ]).toArray()
+      const voteCountById = new Map(voteTotals.map((r) => [r._id, r.count]))
+      const summary = visible.map((e) => ({
+        id: e.id, year: e.year, status: e.status, phase: electionPhase(e, now),
+        votes: voteCountById.get(e.id) || 0,
+      }))
+      const requestedYear = parseInt(new URL(request.url).searchParams.get('year'), 10)
+      const thisYear = clubYear(now)
+      const chosen = visible.find((e) => e.year === requestedYear)
+        || visible.find((e) => e.year === thisYear)
+        || visible[0]
+        || null
+      // There are no pre-set candidates: any registered member can be voted for, so the ballot lists all of them.
+      const ballotMembers = await db.collection('members')
+        .find({ memberType: 'member', $or: [{ approvalStatus: 'approved' }, { approvalStatus: { $exists: false } }] })
+        .project({ _id: 0, id: 1, name: 1, position: 1, chapter: 1 })
+        .sort({ name: 1 }).toArray()
+      const registeredVoters = ballotMembers.length
+      // Year-wise archive of published results and winners, visible to every member.
+      const history = (await db.collection('election_history').find({}).sort({ year: -1 }).toArray())
+        .map(({ _id, ...rec }) => rec)
+
+      return handleCORS(NextResponse.json({
+        history,
+        today: clubToday(now),
+        votingDay: votingDayFor(thisYear).slice(5),
+        canManage,
+        me: {
+          role: electionActor.role,
+          id: electionActor.id,
+          name: electionActor.name,
+          registered: electionActor.role === 'admin' ? false : isRegisteredMember(electionActor.member),
+          currentSeat: electionActor.role === 'member' ? positionForMember(electionActor.member) : null,
+          currentSeatLabel: electionActor.role === 'member' ? positionLabel(positionForMember(electionActor.member)) : '',
+          isPresident: electionActor.role === 'member' && positionForMember(electionActor.member) === 'president',
+        },
+        elections: summary,
+        ballotMembers: electionActor.role === 'member' ? ballotMembers : [],
+        registeredVoters,
+        selected: chosen ? await presentElection(chosen) : null,
+      }))
+    }
+
+    if (route === '/elections' && method === 'POST') {
+      const u = await authenticateRequest(request)
+      if (!u) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      let actor = null
+      if (['super_admin', 'admin'].includes(u.role)) actor = { role: 'admin', id: u.id, name: u.name || 'Admin' }
+      else if (u.role === 'member') {
+        const member = await db.collection('members').findOne({ accountId: u.id })
+        if (member) actor = { role: 'member', id: member.id, member, name: member.name }
+      }
+      if (!canManageElections(actor)) {
+        return handleCORS(NextResponse.json({ error: 'Only the admin, President or Vice President can arrange elections' }, { status: 403 }))
+      }
+      const body = await request.json().catch(() => ({}))
+      const year = parseInt(body.year, 10)
+      if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+        return handleCORS(NextResponse.json({ error: 'Enter a valid election year' }, { status: 400 }))
+      }
+      const existing = await db.collection('elections').findOne({ year })
+      if (existing) return handleCORS(NextResponse.json({ message: `Election for ${year} already exists`, id: existing.id, year }))
+      const now = new Date()
+      const election = {
+        id: uuidv4(),
+        year,
+        status: 'draft',
+        createdBy: actor.id,
+        createdByName: actor.name || '',
+        createdAt: now,
+        updatedAt: now,
+      }
+      try {
+        await db.collection('elections').insertOne(election)
+      } catch (e) {
+        const again = await db.collection('elections').findOne({ year })
+        if (again) return handleCORS(NextResponse.json({ message: `Election for ${year} already exists`, id: again.id, year }))
+        throw e
+      }
+      return handleCORS(NextResponse.json({ message: `Election ${year} created as a draft`, id: election.id, year }, { status: 201 }))
+    }
+
+    if (route.startsWith('/elections/') && path[2] === 'vote' && method === 'POST') {
+      const u = await authenticateRequest(request)
+      if (!u || u.role !== 'member') return handleCORS(NextResponse.json({ error: 'Only registered members can vote' }, { status: 403 }))
+      const voter = await db.collection('members').findOne({ accountId: u.id })
+      if (!isRegisteredMember(voter)) {
+        return handleCORS(NextResponse.json({ error: 'Only registered members can vote' }, { status: 403 }))
+      }
+      const election = await db.collection('elections').findOne({ id: path[1] })
+      if (!election) return handleCORS(NextResponse.json({ error: 'Election not found' }, { status: 404 }))
+      const body = await request.json().catch(() => ({}))
+      const candidate = body.candidateId ? await db.collection('members').findOne({ id: body.candidateId }) : null
+      const check = validateBallot({ election, voter, position: body.position, candidateId: body.candidateId, candidate, now: new Date() })
+      if (!check.ok) return handleCORS(NextResponse.json({ error: check.error }, { status: 400 }))
+      const now = new Date()
+      await db.collection('election_votes').updateOne(
+        { electionId: election.id, voterId: voter.id, position: body.position },
+        {
+          $set: { candidateId: body.candidateId, updatedAt: now },
+          $setOnInsert: { id: uuidv4(), electionId: election.id, year: election.year, voterId: voter.id, position: body.position, castAt: now },
+        },
+        { upsert: true }
+      )
+      const label = positionLabel(body.position)
+      return handleCORS(NextResponse.json({ message: `Vote recorded for ${label}`, position: body.position, candidateId: body.candidateId }))
+    }
+
+    if (route.startsWith('/elections/') && path[2] === 'tiebreak' && method === 'POST') {
+      const u = await authenticateRequest(request)
+      if (!u || u.role !== 'member') return handleCORS(NextResponse.json({ error: 'Only the current President can break a tie' }, { status: 403 }))
+      const president = await db.collection('members').findOne({ accountId: u.id })
+      const election = await db.collection('elections').findOne({ id: path[1] })
+      if (!election) return handleCORS(NextResponse.json({ error: 'Election not found' }, { status: 404 }))
+      const body = await request.json().catch(() => ({}))
+      const votes = await db.collection('election_votes').find({ electionId: election.id }).toArray()
+      const memberIds = new Set()
+      for (const v of votes) { memberIds.add(v.voterId); memberIds.add(v.candidateId) }
+      if (body.candidateId) memberIds.add(body.candidateId)
+      const memberDocs = await db.collection('members').find({ id: { $in: [...memberIds] } })
+        .project({ _id: 0, id: 1, name: 1 }).toArray()
+      const byId = new Map(memberDocs.map((m) => [m.id, m]))
+      const results = tallyElection(election, votes, byId)
+      const check = validateTiebreak({ election, president, position: body.position, candidateId: body.candidateId, results, now: new Date() })
+      if (!check.ok) return handleCORS(NextResponse.json({ error: check.error }, { status: 400 }))
+      const now = new Date()
+      await db.collection('elections').updateOne(
+        { id: election.id },
+        { $set: { [`tiebreaks.${body.position}`]: { candidateId: body.candidateId, byId: president.id, byName: president.name || 'President', at: now }, updatedAt: now } }
+      )
+      const closedElection = await db.collection('elections').findOne({ id: election.id })
+      await syncElectionOutcome(db, closedElection, now)
+      const winnerName = byId.get(body.candidateId)?.name || 'Tied member'
+      return handleCORS(NextResponse.json({
+        message: `Tie broken: ${winnerName} wins ${positionLabel(body.position)}`,
+        position: body.position, candidateId: body.candidateId,
+      }))
+    }
+
+    if (route.startsWith('/elections/') && method === 'DELETE') {
+      const u = await authenticateRequest(request)
+      if (!u) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      let actor = null
+      if (['super_admin', 'admin'].includes(u.role)) actor = { role: 'admin', id: u.id, name: u.name || 'Admin' }
+      else if (u.role === 'member') {
+        const member = await db.collection('members').findOne({ accountId: u.id })
+        if (member) actor = { role: 'member', id: member.id, member, name: member.name }
+      }
+      if (!canManageElections(actor)) {
+        return handleCORS(NextResponse.json({ error: 'Only the admin, President or Vice President can delete elections' }, { status: 403 }))
+      }
+      const election = await db.collection('elections').findOne({ id: path[1] })
+      if (!election) return handleCORS(NextResponse.json({ error: 'Election not found' }, { status: 404 }))
+      const votes = await db.collection('election_votes').find({ electionId: election.id }).toArray()
+      const historyRecord = await db.collection('election_history').findOne({ $or: [{ electionId: election.id }, { year: election.year }] })
+      const winners = historyRecord?.winners?.length
+        ? historyRecord.winners
+        : electionWinners(tallyElection(election, votes, new Map()))
+      const now = new Date()
+      for (const w of winners) {
+        // Undo the office this election gave, unless the member's role was changed since.
+        await db.collection('members').updateOne(
+          { id: w.memberId, position: w.label },
+          { $set: { position: 'Member', updatedAt: now } }
+        )
+      }
+      await db.collection('election_votes').deleteMany({ electionId: election.id })
+      await db.collection('election_history').deleteMany({ $or: [{ electionId: election.id }, { year: election.year }] })
+      await db.collection('elections').deleteOne({ id: election.id })
+      return handleCORS(NextResponse.json({
+        message: `${election.year} election deleted along with ${votes.length} vote${votes.length === 1 ? '' : 's'}`,
+        year: election.year, votesDeleted: votes.length,
+      }))
+    }
+
+    if (route.startsWith('/elections/') && method === 'PUT') {
+      const u = await authenticateRequest(request)
+      if (!u) return handleCORS(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      let actor = null
+      if (['super_admin', 'admin'].includes(u.role)) actor = { role: 'admin', id: u.id, name: u.name || 'Admin' }
+      else if (u.role === 'member') {
+        const member = await db.collection('members').findOne({ accountId: u.id })
+        if (member) actor = { role: 'member', id: member.id, member, name: member.name }
+      }
+      if (!canManageElections(actor)) {
+        return handleCORS(NextResponse.json({ error: 'Only the admin, President or Vice President can arrange elections' }, { status: 403 }))
+      }
+      const election = await db.collection('elections').findOne({ id: path[1] })
+      if (!election) return handleCORS(NextResponse.json({ error: 'Election not found' }, { status: 404 }))
+      const body = await request.json().catch(() => ({}))
+      const update = { updatedAt: new Date(), updatedBy: actor.id }
+
+      if (body.votingDate !== undefined) {
+        if (body.votingDate === null || body.votingDate === '') {
+          update.votingDate = null
+        } else {
+          if (!isValidVotingDate(body.votingDate)) {
+            return handleCORS(NextResponse.json({ error: 'Enter a valid voting date (YYYY-MM-DD)' }, { status: 400 }))
+          }
+          if (Number(body.votingDate.slice(0, 4)) !== Number(election.year)) {
+            return handleCORS(NextResponse.json({ error: `Voting date must be in ${election.year}` }, { status: 400 }))
+          }
+          update.votingDate = body.votingDate
+          update.votingStartAt = null
+          update.votingEndAt = null
+        }
+      }
+
+      if (body.votingStartAt !== undefined || body.votingEndAt !== undefined) {
+        const start = parseElectionDateTime(body.votingStartAt)
+        const end = parseElectionDateTime(body.votingEndAt)
+        if (!start || !end) {
+          return handleCORS(NextResponse.json({ error: 'Enter a valid voting start and end time' }, { status: 400 }))
+        }
+        if (clubYear(start) !== Number(election.year) || clubYear(end) !== Number(election.year)) {
+          return handleCORS(NextResponse.json({ error: `Voting start and end time must be in ${election.year}` }, { status: 400 }))
+        }
+        if (end.getTime() <= start.getTime()) {
+          return handleCORS(NextResponse.json({ error: 'Voting end time must be after the start time' }, { status: 400 }))
+        }
+        update.votingStartAt = start.toISOString()
+        update.votingEndAt = end.toISOString()
+      }
+
+      if (body.status !== undefined) {
+        if (!ELECTION_STATUSES.includes(body.status)) {
+          return handleCORS(NextResponse.json({ error: 'Invalid election status' }, { status: 400 }))
+        }
+        update.status = body.status
+        if (body.status === 'active' && election.status !== 'active') update.publishedAt = new Date()
+        if (body.status === 'closed') update.closedAt = new Date()
+        if (body.status !== 'closed') update.closedAt = null
+      }
+
+      // Reopening voting starts fresh: any earlier tie-break is cleared.
+      const updateOp = update.status === 'active' ? { $set: update, $unset: { tiebreaks: '' } } : { $set: update }
+      await db.collection('elections').updateOne({ id: election.id }, updateOp)
+      if (update.status === 'closed') {
+        const closedElection = await db.collection('elections').findOne({ id: election.id })
+        await syncElectionOutcome(db, closedElection, update.closedAt || new Date())
+      } else if (update.status === 'active' && election.status === 'closed') {
+        // Reopened voting hides results again, so the archived year is withdrawn.
+        await db.collection('election_history').deleteOne({ electionId: election.id })
+      }
+      const nextWindow = electionWindow({ ...election, ...update })
+      const startLabel = formatIstDateTime(nextWindow.start)
+      const endLabel = formatIstDateTime(nextWindow.end)
+      const message = update.status === 'active' && election.status !== 'active'
+        ? `Election published — voting opens ${startLabel} and closes ${endLabel}`
+        : update.status === 'closed' ? 'Voting closed — results are now visible to all members'
+          : update.status === 'active' ? `Voting reopened — closes ${endLabel}`
+            : (body.votingDate !== undefined || body.votingStartAt !== undefined || body.votingEndAt !== undefined)
+              ? `Voting will open ${startLabel} and close ${endLabel}` : 'Election saved'
+      return handleCORS(NextResponse.json({ message }))
     }
 
     // ==================== CLEAR CACHE (admin) ====================

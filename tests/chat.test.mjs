@@ -368,3 +368,13 @@ test('per-member send rate limit returns 429 after the burst allowance', async (
   assert.ok(limited, 'one of 31 rapid sends is rate limited')
   assert.equal(limited.data.code, 'rate_limited')
 })
+
+test('overview returns contacts and conversations in one request', async () => {
+  assert.equal((await fetch(`${BASE}/api/chat/overview`)).status, 401)
+  await send(alice, bob.memberId, 'overview hello')
+  const res = await fetch(`${BASE}/api/chat/overview`, { headers: alice.auth })
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.ok(Array.isArray(data.contacts) && data.contacts.some((c) => c.id === bob.memberId))
+  assert.ok(Array.isArray(data.conversations) && data.conversations.some((c) => c.partnerId === bob.memberId && c.lastMessage === 'overview hello'))
+})

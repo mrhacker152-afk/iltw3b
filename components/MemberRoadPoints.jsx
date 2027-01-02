@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { CardDialog } from '@/components/ScorecardTool'
 import HistoricalScorecardFields from '@/components/HistoricalScorecardFields'
+import EventExemptButton from '@/components/EventExemptButton'
 import { calcScorecard, HISTORICAL_EVENT_RULES, isHistoricalScorecardYear, MIN_RIDE_YEAR } from '@/lib/scorecardPolicy'
 import { clubYear } from '@/lib/clubDate'
 
@@ -454,10 +455,14 @@ function SubmissionRecord({ sub, memberId, rules, exemptYears, H, onSaved }) {
   const [counts, setCounts] = useState({})
   const [km, setKm] = useState({})
   const [modes, setModes] = useState({})
+  const [exemptEvents, setExemptEvents] = useState([])
   const [busy, setBusy] = useState(false)
   const year = Number(sub.year)
   const historical = isHistoricalScorecardYear(year)
   const exempt = exemptYears.has(year)
+  const eventRows = historical ? HISTORICAL_EVENT_RULES.filter((row) => !row.perKms) : (rules?.milestones || [])
+  const exemptNames = eventRows.filter((row) => exemptEvents.includes(row.key)).map((row) => row.name)
+  const toggleExempt = (key) => setExemptEvents((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
 
   const start = () => {
     setCounts({ ...(sub.counts || {}) })
@@ -471,17 +476,18 @@ function SubmissionRecord({ sub, memberId, rules, exemptYears, H, onSaved }) {
       }
     }
     setModes(baseModes)
+    setExemptEvents([...(sub.exemptEvents || [])])
     setEditing(true)
   }
 
-  const calc = editing ? calcScorecard(rules, counts, km, year, exempt, historical ? modes : undefined) : null
+  const calc = editing ? calcScorecard(rules, counts, km, year, exempt, historical ? modes : undefined, exemptEvents) : null
 
   const save = async () => {
     setBusy(true)
     try {
       const r = await fetch(`/api/admin/member-road-points/${encodeURIComponent(memberId)}/submissions/${encodeURIComponent(sub.id)}`, {
         method: 'PUT', headers: H,
-        body: JSON.stringify(historical ? { counts, km, modes } : { counts, km }),
+        body: JSON.stringify(historical ? { counts, km, modes, exemptEvents } : { counts, km, exemptEvents }),
       })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Could not save record')
@@ -500,6 +506,11 @@ function SubmissionRecord({ sub, memberId, rules, exemptYears, H, onSaved }) {
             Ride year {sub.year} {statusBadge(sub.status)}
           </p>
           <p className="text-xs text-gray-400 break-words">{recordPreview(sub.counts, sub.km, sub.modes, rules)}</p>
+          {(sub.exemptEvents || []).length > 0 && (
+            <p className="text-xs text-amber-300 mt-0.5">
+              Manually exempted: {[...(rules?.milestones || []), ...HISTORICAL_EVENT_RULES].filter((row, i, all) => all.findIndex((x) => x.key === row.key) === i && (sub.exemptEvents || []).includes(row.key)).map((row) => row.name).join(', ')} (0 RP each)
+            </p>
+          )}
           <p className="text-xs text-gray-500 mt-0.5">
             Submitted {fmtDate(sub.submittedAt)}
             {sub.reviewedByName ? ` · reviewed by ${sub.reviewedByName}` : ''}
@@ -518,21 +529,29 @@ function SubmissionRecord({ sub, memberId, rules, exemptYears, H, onSaved }) {
 
       {editing && (
         <div className="space-y-4 border-t border-zinc-800 pt-3">
+          {exempt && <p className="text-xs text-green-300">Exempt year: events stay 0 RP; kilometres still count.</p>}
+          {exemptNames.length > 0 && <p className="text-xs text-amber-300">Manual exemptions: {exemptNames.join(', ')}. Those events give 0 RP; kilometres still count.</p>}
           {historical ? (
-            <HistoricalScorecardFields counts={counts} setCounts={setCounts} modes={modes} setModes={setModes} km={km} setKm={setKm} calc={calc} exempt={exempt} />
+            <HistoricalScorecardFields year={year} counts={counts} setCounts={setCounts} modes={modes} setModes={setModes} km={km} setKm={setKm} calc={calc} exempt={exempt} exemptEvents={exemptEvents} onToggleExempt={toggleExempt} />
           ) : (
             <>
               <div>
-                <div className="grid grid-cols-[1fr_4.5rem_3.75rem] sm:grid-cols-[1fr_5rem_4.5rem] gap-2 text-xs text-gray-400 px-1 mb-1">
+                <div className="grid grid-cols-[minmax(0,1fr)_4.25rem_2.75rem] sm:grid-cols-[minmax(0,1fr)_5rem_4.5rem] gap-2 text-xs text-gray-400 px-1 mb-1">
                   <span>MILESTONES</span><span className="text-center">X TIMES</span><span className="text-right">RP(a)</span>
                 </div>
-                {(rules?.milestones || []).map((r) => (
-                  <div key={r.key} className="grid grid-cols-[1fr_4.5rem_3.75rem] sm:grid-cols-[1fr_5rem_4.5rem] gap-2 items-center py-1">
-                    <span className="text-sm">{r.name}</span>
-                    <Input type="number" min="0" step="1" aria-label={`${r.name} count`} value={counts[r.key] ?? ''} placeholder="0" onChange={(e) => setCounts({ ...counts, [r.key]: e.target.value })} className={`${fieldClass} text-center`} />
-                    <span className={`text-right text-sm font-semibold ${calc.partsA[r.key] < 0 ? 'text-red-500' : calc.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}`}>{show(calc.partsA[r.key])}</span>
-                  </div>
-                ))}
+                {(rules?.milestones || []).map((r) => {
+                  const isExempt = exemptEvents.includes(r.key)
+                  return (
+                    <div key={r.key} className="grid grid-cols-[minmax(0,1fr)_4.25rem_2.75rem] sm:grid-cols-[minmax(0,1fr)_5rem_4.5rem] gap-2 items-center py-1">
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <span className="min-w-0 text-sm leading-tight">{r.name}</span>
+                        <EventExemptButton eventName={r.name} year={year} exempt={isExempt} onToggle={() => toggleExempt(r.key)} />
+                      </div>
+                      <Input type="number" min="0" step="1" aria-label={`${r.name} count`} value={counts[r.key] ?? ''} placeholder="0" disabled={isExempt} onChange={(e) => setCounts({ ...counts, [r.key]: e.target.value })} className={`${fieldClass} text-center disabled:cursor-not-allowed disabled:opacity-50`} />
+                      <span className={`text-right text-sm font-semibold ${calc.partsA[r.key] < 0 ? 'text-red-500' : calc.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}`}>{show(calc.partsA[r.key])}</span>
+                    </div>
+                  )
+                })}
               </div>
               <div>
                 <div className="grid grid-cols-[1fr_6rem_3.75rem] sm:grid-cols-[1fr_7rem_4.5rem] gap-2 text-xs text-gray-400 px-1 mb-1">

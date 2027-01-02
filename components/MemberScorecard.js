@@ -14,8 +14,9 @@ import HistoricalScorecardFields from '@/components/HistoricalScorecardFields'
 const FUTURE_YEARS_AHEAD = 10
 const show = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 5 })
 
-function ruleHint(r, year, exempt = false) {
-  if (exempt) return 'Exempt year: RP stays 0 (no award, no penalty)'
+function ruleHint(r, year, exempt = false, manualExempt = false) {
+  if (manualExempt) return 'Exempted by admin: 0 RP for this event'
+  if (exempt) return 'Exempt year: this event stays 0 RP; kilometres still count'
   if (isAttendanceBlockKey(r.key)) {
     const b = { ...r, ...ATTENDANCE_BLOCK_RULES[r.key] }
     if (b.flat) return `${b.pointsPerBlock} RP once ${b.minRequired} attendances are reached, ${b.penalty} if fewer than ${b.minRequired}`
@@ -27,7 +28,7 @@ function ruleHint(r, year, exempt = false) {
 }
 
 function Breakdown({ rules, card, exempt = false }) {
-  const c = calcScorecard(rules, card.counts || {}, card.km || {}, card.year, exempt, card.modes || undefined)
+  const c = calcScorecard(rules, card.counts || {}, card.km || {}, card.year, exempt, card.modes || undefined, card.exemptEvents || [])
   if (isHistoricalScorecardYear(card.year) && card.modes) {
     return (
       <div className="space-y-1 text-sm">
@@ -37,7 +38,7 @@ function Breakdown({ rules, card, exempt = false }) {
           const pts = c.partsA[row.key] ?? c.partsB[row.key] ?? 0
           return (
             <div key={row.key} className="flex justify-between gap-2">
-              <span className="text-gray-400">{row.name} <span className="text-gray-400">· {mode === 'riding' ? 'By Riding' : 'Just Attending'}{row.perKms ? ` · ${show(card.km?.[row.key] || 0)} km` : ''}</span></span>
+              <span className="text-gray-400">{row.name} <span className="text-gray-400">· {mode === 'riding' ? 'By Riding' : 'Just Attending'}{row.perKms ? ` · ${show(card.km?.[row.key] || 0)} km` : ''}{(card.exemptEvents || []).includes(row.key) ? ' · Exempted' : ''}</span></span>
               <span className={pts > 0 ? 'text-green-500' : 'text-gray-400'}>{show(pts)}</span>
             </div>
           )
@@ -49,7 +50,7 @@ function Breakdown({ rules, card, exempt = false }) {
   return (
     <div className="space-y-1 text-sm">
       {rules.milestones.map((r) => (
-        <div key={r.key} className="flex justify-between gap-2"><span className="text-gray-400">{r.name} <span className="text-gray-400">x {card.counts?.[r.key] || 0}</span></span><span className={c.partsA[r.key] < 0 ? 'text-red-500' : c.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}>{show(c.partsA[r.key])}</span></div>
+        <div key={r.key} className="flex justify-between gap-2"><span className="text-gray-400">{r.name} <span className="text-gray-400">x {card.counts?.[r.key] || 0}{(card.exemptEvents || []).includes(r.key) ? ' · Exempted' : ''}</span></span><span className={c.partsA[r.key] < 0 ? 'text-red-500' : c.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}>{show(c.partsA[r.key])}</span></div>
       ))}
       <div className="border-t border-zinc-800 my-1" />
       {rules.distance.map((d) => (
@@ -66,6 +67,7 @@ export default function MemberScorecard({ token, onChanged }) {
   const [counts, setCounts] = useState({})
   const [km, setKm] = useState({})
   const [modes, setModes] = useState({})
+  const [exemptEvents, setExemptEvents] = useState([])
   const [editYear, setEditYear] = useState(null)
   const [prevYear, setPrevYear] = useState('')
   const [busy, setBusy] = useState(false)
@@ -94,6 +96,8 @@ export default function MemberScorecard({ token, onChanged }) {
   }
   const selectedPrevYear = Number(prevYear) || d.currentYear - 1
   const exemptYear = (y) => (d.exemptYears || []).includes(y) || !!(d.cards || []).find((c) => c.year === y)?.exempted
+  const eventNameByKey = Object.fromEntries([...HISTORICAL_EVENT_RULES, ...(d.rules?.milestones || [])].map((row) => [row.key, row.name]))
+  const manualExemptLabel = (list) => (list || []).map((key) => eventNameByKey[key]).filter(Boolean).join(', ')
 
   const startEdit = (year = d.currentYear) => {
     const targetYear = Number(year)
@@ -108,10 +112,12 @@ export default function MemberScorecard({ token, onChanged }) {
         else if (!row.perKms && Number(base?.counts?.[row.key]) > 0) baseModes[row.key] = 'attending'
       }
     }
-    setCounts({ ...(base?.counts || {}) }); setKm({ ...(base?.km || {}) }); setModes(baseModes); setEditYear(targetYear)
+    setCounts({ ...(base?.counts || {}) }); setKm({ ...(base?.km || {}) }); setModes(baseModes)
+    setExemptEvents([...(base?.exemptEvents ?? targetCard?.exemptEvents ?? [])])
+    setEditYear(targetYear)
   }
   const historical = isHistoricalScorecardYear(activeYear)
-  const c = calcScorecard(d.rules, counts, km, activeYear, exemptYear(activeYear), historical ? modes : undefined)
+  const c = calcScorecard(d.rules, counts, km, activeYear, exemptYear(activeYear), historical ? modes : undefined, exemptEvents)
 
   const submit = async () => {
     setBusy(true)
@@ -160,7 +166,8 @@ export default function MemberScorecard({ token, onChanged }) {
                 <Button size="sm" onClick={() => startEdit(d.currentYear)} className="bg-red-600 hover:bg-red-700">{cur || pending ? 'Edit' : 'Fill in'}</Button>
               </div>
             </div>
-            {exemptYear(d.currentYear) && <p className="text-xs text-green-300">Approved exemption for {d.currentYear}: RP stays 0 (no award, no penalty).</p>}
+            {exemptYear(d.currentYear) && <p className="text-xs text-green-300">Approved exemption for {d.currentYear}: events stay 0 RP; kilometres still count.</p>}
+            {(cur?.exemptEvents || []).length > 0 && <p className="text-xs text-amber-300">Manually exempted: {manualExemptLabel(cur.exemptEvents)} (0 RP each). Kilometres still count.</p>}
             {cur && <Breakdown rules={d.rules} card={cur} exempt={exemptYear(d.currentYear)} />}
           </div>
         )}
@@ -192,24 +199,28 @@ export default function MemberScorecard({ token, onChanged }) {
             <div>
               <p className="font-semibold">Ride year {activeYear} - enter your numbers</p>
               {activeYear !== d.currentYear && <p className="text-xs text-gray-400 mt-1">Ride year {activeYear} request: points are added to your total after approval by an admin, President or Secretary.</p>}
-              {exemptYear(activeYear) && <p className="text-xs text-green-300 mt-1">Approved exemption for {activeYear}: RP stays 0 (no award, no penalty).</p>}
+              {exemptYear(activeYear) && <p className="text-xs text-green-300 mt-1">Approved exemption for {activeYear}: events stay 0 RP; kilometres still count.</p>}
+              {exemptEvents.length > 0 && <p className="text-xs text-amber-300 mt-1">Manually exempted: {manualExemptLabel(exemptEvents)} (0 RP each). Kilometres still count.</p>}
             </div>
             {historical ? (
               <>
                 <p className="text-xs text-gray-400">For 2013–2024, pick By Riding or Just Attending for each event; charity rides and club meetings use the number attended (0.5 RP once 5 charity rides, 1 RP once 5 club meetings, no extra at 10; penalty below 5). Add kilometres for the three ride-distance rows.</p>
-                <HistoricalScorecardFields counts={counts} setCounts={setCounts} modes={modes} setModes={setModes} km={km} setKm={setKm} calc={c} exempt={exemptYear(activeYear)} />
+                <HistoricalScorecardFields year={activeYear} counts={counts} setCounts={setCounts} modes={modes} setModes={setModes} km={km} setKm={setKm} calc={c} exempt={exemptYear(activeYear)} exemptEvents={exemptEvents} />
               </>
             ) : (
               <>
                 <div>
                   <div className="grid grid-cols-[1fr_4.5rem_4rem] gap-2 text-xs text-gray-400 px-1 mb-1"><span>MILESTONES</span><span className="text-center">X TIMES</span><span className="text-right">RP(a)</span></div>
-                  {d.rules.milestones.map((r) => (
-                    <div key={r.key} className="grid grid-cols-[1fr_4.5rem_4rem] gap-2 items-center py-1">
-                      <div className="min-w-0"><p className="text-sm truncate">{r.name}</p><p className="text-[11px] text-gray-400">{ruleHint(r, activeYear, exemptYear(activeYear))}</p></div>
-                      <Input type="number" min="0" step="1" value={counts[r.key] ?? ''} placeholder="0" onChange={(e) => setCounts({ ...counts, [r.key]: e.target.value })} className="bg-zinc-900 border-zinc-700 h-9 text-center" />
-                      <span className={`text-right text-sm font-semibold ${c.partsA[r.key] < 0 ? 'text-red-500' : c.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}`}>{show(c.partsA[r.key])}</span>
-                    </div>
-                  ))}
+                  {d.rules.milestones.map((r) => {
+                    const isExempt = exemptEvents.includes(r.key)
+                    return (
+                      <div key={r.key} className="grid grid-cols-[1fr_4.5rem_4rem] gap-2 items-center py-1">
+                        <div className="min-w-0"><p className="text-sm truncate">{r.name}</p><p className={`text-[11px] ${isExempt ? 'text-amber-300' : 'text-gray-400'}`}>{ruleHint(r, activeYear, exemptYear(activeYear), isExempt)}</p></div>
+                        <Input type="number" min="0" step="1" value={counts[r.key] ?? ''} placeholder="0" disabled={isExempt} onChange={(e) => setCounts({ ...counts, [r.key]: e.target.value })} className="bg-zinc-900 border-zinc-700 h-9 text-center disabled:cursor-not-allowed disabled:opacity-50" />
+                        <span className={`text-right text-sm font-semibold ${c.partsA[r.key] < 0 ? 'text-red-500' : c.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}`}>{show(c.partsA[r.key])}</span>
+                      </div>
+                    )
+                  })}
                 </div>
                 <div>
                   <div className="grid grid-cols-[1fr_6rem_4rem] gap-2 text-xs text-gray-400 px-1 mb-1"><span>DISTANCE CONQUERED</span><span className="text-center">TOTAL KM</span><span className="text-right">RP(b)</span></div>

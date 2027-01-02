@@ -1,0 +1,58 @@
+[
+  {
+    "_id": {
+      "$oid": "6b364a1a75d23a3a6c5cdb37"
+    },
+    "id": "e2b069e9-7613-4812-8336-032019e167fa",
+    "email": "ui.hist.temp@example.com",
+    "password": "$2b$12$154GCXmnkuXlCaB.xUI2O.cYJ2lbEedXLLZCz650/ZK5JmH57v3h2",
+    "approvalStatus": "approved",
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798720026963"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b36527bf732649e16a39ce4"
+    },
+    "id": "fc6d4e13-35f8-4e64-90cc-db716f3ad99e",
+    "email": "koushik.89954@gmail.com",
+    "password": "$2b$12$463dHhea8n/0KrIKnRe5ou7jhTSVA/a46jqUbwxTy1PSq7AzPWc0W",
+    "approvalStatus": "approved",
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798722171402"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3654c4bbbd0838ef84d062"
+    },
+    "id": "43706dc6-8adb-4d31-aed8-6ff9eb76cc3f",
+    "email": "tmp1798722756515@example.com",
+    "password": "$2b$12$q2ThOfxQ2/GwkVPwnA2r2eNCDNmUPkCyv9u4pg7OUYKBIXnQkVjP2",
+    "approvalStatus": "approved",
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798722756855"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3654cabbbd0838ef84d064"
+    },
+    "id": "2ee116df-b224-4ff1-ad9c-e37e1775ffef",
+    "email": "tmpshape1798722762167@example.com",
+    "password": "$2b$12$aoIfv797CtMFFfbqGv6lku.mUw1YTtoaJMhlvqogHjldDHV6Aahv.",
+    "approvalStatus": "approved",
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798722762871"
+      }
+    }
+  }
+]

@@ -7,7 +7,7 @@ import {
   LogOut, Bike, Shield, Plus, Edit, Trash2, Eye, CheckCircle,
   XCircle, Clock, Mail, FileText, BarChart3, Search, Menu, X,
   ChevronDown, User, Bell, Activity, TrendingUp, Globe, Image,
-  Type, Link, Phone, Home, Info, Award, Building, RefreshCw, Download, Upload, Wallet, ShieldCheck, UserCog, ClipboardCheck
+  Type, Link, Phone, Home, Info, Award, Building, RefreshCw, Download, Upload, Wallet, ShieldCheck, UserCog, ClipboardCheck, Vote
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -33,6 +33,7 @@ const SubscriptionManager = dynamic(() => import('@/components/SubscriptionManag
 const ScorecardTool = dynamic(() => import('@/components/ScorecardTool'), { ssr: false, loading: loadingCard })
 const RpExportTool = dynamic(() => import('@/components/RpExportTool'), { ssr: false, loading: loadingCard })
 const ExemptionCenter = dynamic(() => import('@/components/ExemptionCenter'), { ssr: false, loading: loadingCard })
+const ElectionCenter = dynamic(() => import('@/components/ElectionCenter'), { ssr: false, loading: loadingCard })
 const MemberManager = dynamic(() => import('@/components/MemberManager'), { ssr: false, loading: loadingCard })
 const ScorecardReviews = dynamic(() => import('@/components/ScorecardReviews'), { ssr: false, loading: loadingCard })
 const MemberRoadPoints = dynamic(() => import('@/components/MemberRoadPoints'), { ssr: false, loading: loadingCard })
@@ -125,6 +126,7 @@ const ADMIN_MENU_ITEMS = [
   { id: 'content', label: 'Website Content', icon: Globe },
   { id: 'members', label: 'Members', icon: Users },
   { id: 'membermanager', label: 'Member Manager', icon: UserCog },
+  { id: 'elections', label: 'Elections', icon: Vote },
   { id: 'scorecardrequests', label: 'Scorecard Requests', icon: ClipboardCheck },
   { id: 'ranks', label: 'Ranks & Positions', icon: Award },
   { id: 'chapters', label: 'Chapters', icon: Building },
@@ -4765,9 +4767,6 @@ export default function AdminPage() {
   const handleLogin = (userData, userToken) => {
     setUser(userData)
     setToken(userToken)
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setMobileOpen(true)
-    }
   }
 
   // Clear cache: server temporary data + browser caches, then reload the current screen's data.
@@ -4842,6 +4841,7 @@ export default function AdminPage() {
       case 'memberroadpoints': return <MemberRoadPoints token={token} />
       case 'subscriptions': return <SubscriptionManager token={token} isAdmin />
       case 'exemptions': return <ExemptionCenter token={token} mode="admin" />
+      case 'elections': return <ElectionCenter token={token} mode="admin" />
       case 'gallery': return <GalleryTab token={token} />
       case 'applications': return <ApplicationsTab token={token} />
       case 'contacts': return <ContactsTab token={token} />

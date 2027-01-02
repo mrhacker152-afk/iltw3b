@@ -1,0 +1,265 @@
+[
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc223"
+    },
+    "id": "ba56eec7-9e89-48a3-a15d-4241386db238",
+    "key": "re_rider_mania",
+    "name": "RE Rider Mania / Moto Verse",
+    "points": {
+      "$numberInt": "5"
+    },
+    "penalty": {
+      "$numberInt": "0"
+    },
+    "maxPerYear": {
+      "$numberInt": "1"
+    },
+    "minRequired": {
+      "$numberInt": "0"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc224"
+    },
+    "id": "17503a57-70f1-4033-8d89-dcecd388556f",
+    "key": "bobmc",
+    "name": "BOBMC Rider Mania",
+    "points": {
+      "$numberInt": "5"
+    },
+    "penalty": {
+      "$numberInt": "-2"
+    },
+    "maxPerYear": {
+      "$numberInt": "1"
+    },
+    "minRequired": {
+      "$numberInt": "1"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc225"
+    },
+    "id": "d8b5ae3f-4623-4a1f-830c-5709a6db2f89",
+    "key": "nerm",
+    "name": "NEAR NERM",
+    "points": {
+      "$numberInt": "4"
+    },
+    "penalty": {
+      "$numberDouble": "-2.5"
+    },
+    "maxPerYear": {
+      "$numberInt": "1"
+    },
+    "minRequired": {
+      "$numberInt": "1"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc226"
+    },
+    "id": "730d08f9-b788-436a-9945-741865ecc953",
+    "key": "intl_moto",
+    "name": "International Moto Event",
+    "points": {
+      "$numberInt": "4"
+    },
+    "penalty": {
+      "$numberInt": "0"
+    },
+    "maxPerYear": {
+      "$numberInt": "0"
+    },
+    "minRequired": {
+      "$numberInt": "0"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc227"
+    },
+    "id": "a33c1f39-2458-4d01-be36-f7035dd5eda6",
+    "key": "national_moto",
+    "name": "National Moto Event",
+    "points": {
+      "$numberInt": "3"
+    },
+    "penalty": {
+      "$numberInt": "0"
+    },
+    "maxPerYear": {
+      "$numberInt": "0"
+    },
+    "minRequired": {
+      "$numberInt": "0"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc228"
+    },
+    "id": "bad4f913-258f-40b8-aac9-9d3246c0abd3",
+    "key": "ne_club",
+    "name": "NE Club Events",
+    "points": {
+      "$numberInt": "2"
+    },
+    "penalty": {
+      "$numberDouble": "-0.25"
+    },
+    "maxPerYear": {
+      "$numberInt": "6"
+    },
+    "minRequired": {
+      "$numberInt": "1"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc229"
+    },
+    "id": "73a376b6-1957-4285-a038-851ec1287528",
+    "key": "ilt_club",
+    "name": "ILT Club Events",
+    "points": {
+      "$numberInt": "1"
+    },
+    "penalty": {
+      "$numberInt": "-2"
+    },
+    "maxPerYear": {
+      "$numberInt": "1"
+    },
+    "minRequired": {
+      "$numberInt": "1"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc22a"
+    },
+    "id": "29839e3e-5b72-4aad-8930-f1490c4ca336",
+    "key": "ilt_charity",
+    "name": "ILT Charity / Club Rides (Sunday Rides)",
+    "points": {
+      "$numberDouble": "0.5"
+    },
+    "penalty": {
+      "$numberDouble": "-0.5"
+    },
+    "maxPerYear": {
+      "$numberInt": "10"
+    },
+    "minRequired": {
+      "$numberInt": "5"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc22b"
+    },
+    "id": "446035d4-db13-4fa3-81bb-432bf573600a",
+    "key": "club_meeting",
+    "name": "Club Meeting Attendance",
+    "points": {
+      "$numberInt": "1"
+    },
+    "penalty": {
+      "$numberInt": "-1"
+    },
+    "maxPerYear": {
+      "$numberInt": "10"
+    },
+    "minRequired": {
+      "$numberInt": "5"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc22c"
+    },
+    "id": "78958838-d364-4f83-b428-92f57936ce06",
+    "key": "intl_ride",
+    "name": "International Ride (per 5000 km)",
+    "points": {
+      "$numberDouble": "0.5"
+    },
+    "penalty": {
+      "$numberInt": "0"
+    },
+    "maxPerYear": {
+      "$numberInt": "0"
+    },
+    "minRequired": {
+      "$numberInt": "0"
+    },
+    "perUnit": true
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc22d"
+    },
+    "id": "3fb3ec91-21e0-4e0f-85fd-e50b90b4c1dd",
+    "key": "interstate_ride",
+    "name": "Inter State Ride (per 5000 km)",
+    "points": {
+      "$numberDouble": "0.25"
+    },
+    "penalty": {
+      "$numberInt": "0"
+    },
+    "maxPerYear": {
+      "$numberInt": "0"
+    },
+    "minRequired": {
+      "$numberInt": "0"
+    },
+    "perUnit": true
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc22e"
+    },
+    "id": "2c23ab72-7837-45bf-bff9-5a8aa315a1be",
+    "key": "intrastate_ride",
+    "name": "Intra State Ride (per 5000 km)",
+    "points": {
+      "$numberDouble": "0.15"
+    },
+    "penalty": {
+      "$numberInt": "0"
+    },
+    "maxPerYear": {
+      "$numberInt": "0"
+    },
+    "minRequired": {
+      "$numberInt": "0"
+    },
+    "perUnit": true
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a07da09d6037fbc22f"
+    },
+    "id": "253ca138-7301-4a26-a7f5-ce07a28bdf24",
+    "key": "club_subscription",
+    "name": "Club Subscription On Time",
+    "points": {
+      "$numberInt": "1"
+    },
+    "penalty": {
+      "$numberInt": "0"
+    },
+    "maxPerYear": {
+      "$numberInt": "1"
+    },
+    "minRequired": {
+      "$numberInt": "0"
+    }
+  }
+]

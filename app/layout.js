@@ -1,14 +1,34 @@
 import './globals.css'
 import NoCacheFetch from '@/components/NoCacheFetch'
 import ImageFallback from '@/components/ImageFallback'
+import RegisterServiceWorker from '@/components/RegisterServiceWorker'
 import { Toaster } from '@/components/ui/sonner'
 import { getSeoSettings, parseSnippet } from '@/lib/seo'
+import { connectToMongo } from '@/lib/db'
 
 // Always read the latest SEO settings saved in the admin panel
 export const dynamic = 'force-dynamic'
 
+export const viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#09090b',
+}
+
+async function getBrandingFavicon() {
+  try {
+    const db = await connectToMongo()
+    const doc = await db.collection('website_content').findOne({ key: 'main' })
+    const favicon = doc?.branding?.favicon
+    return typeof favicon === 'string' ? favicon.trim() : ''
+  } catch (e) {
+    return ''
+  }
+}
+
 export async function generateMetadata() {
-  const seo = await getSeoSettings()
+  const [seo, favicon] = await Promise.all([getSeoSettings(), getBrandingFavicon()])
   const base = process.env.NEXT_PUBLIC_BASE_URL
   const images = seo.ogImage ? [seo.ogImage] : undefined
   const other = {}
@@ -25,6 +45,16 @@ export async function generateMetadata() {
     description: seo.description,
     keywords: seo.keywords,
     alternates: { canonical: '/' },
+    manifest: '/manifest.webmanifest',
+    appleWebApp: { capable: true, statusBarStyle: 'black-translucent', title: 'ILTMC' },
+    icons: {
+      icon: [
+        ...(favicon ? [{ url: favicon }] : []),
+        { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+        { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+      ],
+      apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+    },
     openGraph: { title: seo.title, description: seo.description, type: 'website', siteName: 'ILTMC', images },
     twitter: { card: seo.ogImage ? 'summary_large_image' : 'summary', title: seo.title, description: seo.description, images },
     ...(Object.keys(verification).length ? { verification } : {}),
@@ -65,6 +95,7 @@ export default async function RootLayout({ children }) {
       <body className="antialiased">
         <NoCacheFetch />
         <ImageFallback />
+        <RegisterServiceWorker />
         {children}
         <Toaster position="top-right" theme="dark" richColors />
         <SnippetScripts scripts={body.scripts} keyPrefix="bs" />

@@ -1,0 +1,16 @@
+[
+  {
+    "_id": {
+      "$oid": "6b36446430ceaa87137a5e86"
+    },
+    "id": "main",
+    "trackFrom": "2026-12",
+    "dueDay": {
+      "$numberInt": "10"
+    },
+    "monthlyAmount": {
+      "$numberInt": "0"
+    },
+    "treasurerEnabled": true
+  }
+]

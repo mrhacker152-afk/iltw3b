@@ -1,0 +1,17 @@
+[Unit]
+Description=ILTMC website (Next.js)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/var/www/iltmc
+EnvironmentFile=-/var/www/iltmc/.env.local
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOSTNAME=0.0.0.0
+ExecStart=/usr/bin/bash /var/www/iltmc/deploy/start.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

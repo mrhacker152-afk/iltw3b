@@ -1,0 +1,123 @@
+[
+  {
+    "_id": {
+      "$oid": "6b3629a17da09d6037fbc230"
+    },
+    "key": "charity_ride_min_five",
+    "at": {
+      "$date": {
+        "$numberLong": "1798711713001"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a17da09d6037fbc231"
+    },
+    "key": "club_meeting_half_point",
+    "at": {
+      "$date": {
+        "$numberLong": "1798711713011"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a17da09d6037fbc232"
+    },
+    "key": "attendance_minimum_threshold",
+    "at": {
+      "$date": {
+        "$numberLong": "1798711713016"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a17da09d6037fbc233"
+    },
+    "key": "scorecard_no_negative_2013_2024",
+    "at": {
+      "$date": {
+        "$numberLong": "1798711713021"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a17da09d6037fbc234"
+    },
+    "key": "rank_thresholds_from_rp_sheet",
+    "at": {
+      "$date": {
+        "$numberLong": "1798711713044"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a17da09d6037fbc23d"
+    },
+    "key": "december_joiners_no_negative_rp",
+    "at": {
+      "$date": {
+        "$numberLong": "1798711713077"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3629a17da09d6037fbc23e"
+    },
+    "key": "exempt_year_zero_rp",
+    "at": {
+      "$date": {
+        "$numberLong": "1798711713090"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b364f5173d5a2ef1682f8cd"
+    },
+    "key": "attendance_block_scoring",
+    "at": {
+      "$date": {
+        "$numberLong": "1798721361419"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3650a9515a4699e2c12e3c"
+    },
+    "key": "attendance_block_scoring_v2",
+    "at": {
+      "$date": {
+        "$numberLong": "1798721705594"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b36518ad2a4518152dc1d0c"
+    },
+    "key": "attendance_block_scoring_v4",
+    "at": {
+      "$date": {
+        "$numberLong": "1798721930764"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b3657a86598af4f27cd9e85"
+    },
+    "key": "remove_december_joiner_exemption",
+    "at": {
+      "$date": {
+        "$numberLong": "1798723496973"
+      }
+    }
+  }
+]

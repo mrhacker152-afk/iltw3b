@@ -13,6 +13,7 @@ import ScorecardReviews from '@/components/ScorecardReviews'
 import { Search, Trash2, ChevronDown, ChevronUp } from 'lucide-react'
 import { calcScorecard, isHistoricalScorecardYear, MIN_RIDE_YEAR, HISTORICAL_EVENT_RULES } from '@/lib/scorecardPolicy'
 import HistoricalScorecardFields from '@/components/HistoricalScorecardFields'
+import EventExemptButton from '@/components/EventExemptButton'
 import { clubYear } from '@/lib/clubDate'
 
 const r5 = (n) => Math.round(Number(n) * 100000) / 100000
@@ -74,7 +75,7 @@ export default function ScorecardTool({ token }) {
               <p className="text-xs text-gray-400">{m.position || 'Member'}{m.status ? ` · ${m.status}` : ''}</p>
             </div>
             <div className="flex items-center gap-2 flex-wrap justify-end text-sm">
-              {m.exempted && <Badge className="bg-green-700">Exempt: 0 RP (no award, no penalty)</Badge>}
+              {m.exempted && <Badge className="bg-green-700">Exempt year: events 0 RP, km counts</Badge>}
               {m.card ? <Badge className="bg-green-700">{year}: {show(m.card.total)} pts</Badge> : <Badge variant="outline" className="border-zinc-600 text-gray-400">{year}: not entered</Badge>}
               <span className="text-gray-300"><strong className="text-red-400">{show(m.rankPoints)}</strong> RP</span>
               <Badge className="bg-zinc-700">{m.rank || 'No rank'}</Badge>
@@ -102,6 +103,7 @@ export function CardDialog({ H, member, year, rules, onClose, onSaved, inline })
   const [counts, setCounts] = useState({})
   const [km, setKm] = useState({})
   const [modes, setModes] = useState({})
+  const [exemptEvents, setExemptEvents] = useState([])
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -115,21 +117,25 @@ export function CardDialog({ H, member, year, rules, onClose, onSaved, inline })
         }
       }
       setCounts({ ...(member.card?.counts || {}) }); setKm({ ...(member.card?.km || {}) }); setModes(baseModes)
+      setExemptEvents([...(member.card?.exemptEvents || [])])
     }
   }, [member, year])
 
   if (!member || !rules) return null
   const historical = isHistoricalScorecardYear(year)
-  const c = calcScorecard(rules, counts, km, year, !!member.exempted, historical ? modes : undefined)
+  const c = calcScorecard(rules, counts, km, year, !!member.exempted, historical ? modes : undefined, exemptEvents)
   const old = member.card?.total || 0
   const accumulated = Math.max(0, r5(member.rankPoints - old + c.total))
+  const eventRows = historical ? HISTORICAL_EVENT_RULES.filter((row) => !row.perKms) : rules.milestones
+  const exemptNames = eventRows.filter((row) => exemptEvents.includes(row.key)).map((row) => row.name)
+  const toggleExempt = (key) => setExemptEvents((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
 
   const save = async () => {
     setBusy(true)
     try {
       const r = await fetch(`/api/admin/scorecard/${member.id}`, {
         method: 'PUT', headers: H,
-        body: JSON.stringify(historical ? { year, counts, km, modes } : { year, counts, km }),
+        body: JSON.stringify(historical ? { year, counts, km, modes, exemptEvents } : { year, counts, km, exemptEvents }),
       })
       const j = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(j.error || 'Could not save')
@@ -148,30 +154,37 @@ export function CardDialog({ H, member, year, rules, onClose, onSaved, inline })
 
   const inner = (
         <div className="space-y-5">
-          {member.exempted && <p className="text-xs text-green-300">Approved exemption for {year}: RP stays 0 (no award, no penalty).</p>}
+          {member.exempted && <p className="text-xs text-green-300">Approved exemption for {year}: events stay 0 RP; kilometres still count.</p>}
+          {exemptNames.length > 0 && <p className="text-xs text-amber-300">Manual exemptions: {exemptNames.join(', ')}. Those events give 0 RP; kilometres still count.</p>}
           {historical ? (
             <>
               <p className="text-xs text-gray-400">2013–2024 events are counted By Riding or Just Attending with separate rates; charity rides and club meetings use the number attended (0.5 RP once 5 charity rides, 1 RP once 5 club meetings, no extra at 10; penalty below 5). Add kilometres for the three ride-distance rows.</p>
-              <HistoricalScorecardFields counts={counts} setCounts={setCounts} modes={modes} setModes={setModes} km={km} setKm={setKm} calc={c} exempt={!!member.exempted} />
+              <HistoricalScorecardFields year={year} counts={counts} setCounts={setCounts} modes={modes} setModes={setModes} km={km} setKm={setKm} calc={c} exempt={!!member.exempted} exemptEvents={exemptEvents} onToggleExempt={toggleExempt} />
             </>
           ) : (
             <>
               <div>
-                <div className="grid grid-cols-[1fr_4.5rem_3.75rem] sm:grid-cols-[1fr_5rem_4.5rem] gap-2 text-xs text-gray-400 px-1 mb-1"><span>MILESTONES</span><span className="text-center">X TIMES</span><span className="text-right">RP(a)</span></div>
-                {rules.milestones.map((r) => (
-                  <div key={r.key} className="grid grid-cols-[1fr_4.5rem_3.75rem] sm:grid-cols-[1fr_5rem_4.5rem] gap-2 items-center py-1">
-                    <span className="text-sm">{r.name}</span>
-                    <Input type="number" min="0" step="1" value={counts[r.key] ?? ''} placeholder="0" onChange={(e) => setCounts({ ...counts, [r.key]: e.target.value })} className="bg-zinc-800 border-zinc-700 h-9 text-center" />
-                    <span className={`text-right text-sm font-semibold ${c.partsA[r.key] < 0 ? 'text-red-500' : c.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}`}>{show(c.partsA[r.key])}</span>
-                  </div>
-                ))}
+                <div className="grid grid-cols-[minmax(0,1fr)_4.25rem_2.75rem] sm:grid-cols-[minmax(0,1fr)_5rem_4.5rem] gap-2 text-xs text-gray-400 px-1 mb-1"><span>MILESTONES</span><span className="text-center">X TIMES</span><span className="text-right">RP(a)</span></div>
+                {rules.milestones.map((r) => {
+                  const isExempt = exemptEvents.includes(r.key)
+                  return (
+                    <div key={r.key} className="grid grid-cols-[minmax(0,1fr)_4.25rem_2.75rem] sm:grid-cols-[minmax(0,1fr)_5rem_4.5rem] gap-2 items-center py-1">
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <span className="min-w-0 text-sm leading-tight">{r.name}</span>
+                        <EventExemptButton eventName={r.name} year={year} exempt={isExempt} onToggle={() => toggleExempt(r.key)} />
+                      </div>
+                      <Input type="number" min="0" step="1" aria-label={`${r.name} count`} value={counts[r.key] ?? ''} placeholder="0" disabled={isExempt} onChange={(e) => setCounts({ ...counts, [r.key]: e.target.value })} className="bg-zinc-800 border-zinc-700 h-9 text-center disabled:cursor-not-allowed disabled:opacity-50" />
+                      <span className={`text-right text-sm font-semibold ${c.partsA[r.key] < 0 ? 'text-red-500' : c.partsA[r.key] > 0 ? 'text-green-500' : 'text-gray-400'}`}>{show(c.partsA[r.key])}</span>
+                    </div>
+                  )
+                })}
               </div>
               <div>
                 <div className="grid grid-cols-[1fr_6rem_3.75rem] sm:grid-cols-[1fr_7rem_4.5rem] gap-2 text-xs text-gray-400 px-1 mb-1"><span>DISTANCE CONQUERED</span><span className="text-center">TOTAL KM</span><span className="text-right">RP(b)</span></div>
                 {rules.distance.map((d) => (
                   <div key={d.key} className="grid grid-cols-[1fr_6rem_3.75rem] sm:grid-cols-[1fr_7rem_4.5rem] gap-2 items-center py-1">
                     <span className="text-sm">{d.name}</span>
-                    <Input type="number" min="0" step="1" value={km[d.key] ?? ''} placeholder="0" onChange={(e) => setKm({ ...km, [d.key]: e.target.value })} className="bg-zinc-800 border-zinc-700 h-9 text-center" />
+                    <Input type="number" min="0" step="1" aria-label={`${d.name} km`} value={km[d.key] ?? ''} placeholder="0" onChange={(e) => setKm({ ...km, [d.key]: e.target.value })} className="bg-zinc-800 border-zinc-700 h-9 text-center" />
                     <span className="text-right text-sm font-semibold text-green-500">{show(c.partsB[d.key])}</span>
                   </div>
                 ))}
