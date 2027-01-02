@@ -11,7 +11,7 @@
     "phone": "09436481775",
     "bike": "",
     "rank": "Rubble",
-    "position": "Member",
+    "position": "President",
     "chapter": "Agartala",
     "memberType": "member",
     "status": "active",
@@ -29,7 +29,217 @@
     },
     "updatedAt": {
       "$date": {
-        "$numberLong": "1798722171405"
+        "$numberLong": "1798880104566"
+      }
+    },
+    "isOnline": true,
+    "lastSeen": {
+      "$date": {
+        "$numberLong": "1798883150343"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e7fce8d5bb533b4510"
+    },
+    "id": "e1758eb7-c56d-44fc-a472-0ead01edc937",
+    "accountId": "e1758eb7-c56d-44fc-a472-0ead01edc937",
+    "name": "Dummy President",
+    "roadName": "",
+    "email": "dummy.president@iltmc.test",
+    "phone": "",
+    "bike": "",
+    "rank": "",
+    "position": "President",
+    "chapter": "Pune",
+    "memberType": "member",
+    "status": "active",
+    "approvalStatus": "approved",
+    "totalKilometers": {
+      "$numberInt": "0"
+    },
+    "ridesCount": {
+      "$numberInt": "0"
+    },
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877927328"
+      }
+    },
+    "updatedAt": {
+      "$date": {
+        "$numberLong": "1798877927328"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e7fce8d5bb533b4512"
+    },
+    "id": "431bc90c-5c1a-481c-aa19-fc956960c3e8",
+    "accountId": "431bc90c-5c1a-481c-aa19-fc956960c3e8",
+    "name": "Dummy Vice President",
+    "roadName": "",
+    "email": "dummy.vicepresident@iltmc.test",
+    "phone": "",
+    "bike": "",
+    "rank": "",
+    "position": "Vice President",
+    "chapter": "Pune",
+    "memberType": "member",
+    "status": "active",
+    "approvalStatus": "approved",
+    "totalKilometers": {
+      "$numberInt": "0"
+    },
+    "ridesCount": {
+      "$numberInt": "0"
+    },
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877927674"
+      }
+    },
+    "updatedAt": {
+      "$date": {
+        "$numberLong": "1798877927674"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e8fce8d5bb533b4514"
+    },
+    "id": "81ab60b2-1709-4d23-90b8-236a99734884",
+    "accountId": "81ab60b2-1709-4d23-90b8-236a99734884",
+    "name": "Dummy Secretary",
+    "roadName": "",
+    "email": "dummy.secretary@iltmc.test",
+    "phone": "",
+    "bike": "",
+    "rank": "",
+    "position": "Secretary",
+    "chapter": "Pune",
+    "memberType": "member",
+    "status": "active",
+    "approvalStatus": "approved",
+    "totalKilometers": {
+      "$numberInt": "0"
+    },
+    "ridesCount": {
+      "$numberInt": "0"
+    },
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877928020"
+      }
+    },
+    "updatedAt": {
+      "$date": {
+        "$numberLong": "1798877928020"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e8fce8d5bb533b4516"
+    },
+    "id": "c8cf9a3e-f1ac-4fa0-8470-7b3133767219",
+    "accountId": "c8cf9a3e-f1ac-4fa0-8470-7b3133767219",
+    "name": "Dummy Assistant Secretary",
+    "roadName": "",
+    "email": "dummy.assistantsecretary@iltmc.test",
+    "phone": "",
+    "bike": "",
+    "rank": "",
+    "position": "Member",
+    "chapter": "Pune",
+    "memberType": "member",
+    "status": "active",
+    "approvalStatus": "approved",
+    "totalKilometers": {
+      "$numberInt": "0"
+    },
+    "ridesCount": {
+      "$numberInt": "0"
+    },
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877928376"
+      }
+    },
+    "updatedAt": {
+      "$date": {
+        "$numberLong": "1798883954478"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e8fce8d5bb533b4518"
+    },
+    "id": "9f54be31-d16c-457f-9042-e3f4c0484517",
+    "accountId": "9f54be31-d16c-457f-9042-e3f4c0484517",
+    "name": "Dummy Treasurer",
+    "roadName": "",
+    "email": "dummy.treasurer@iltmc.test",
+    "phone": "",
+    "bike": "",
+    "rank": "",
+    "position": "Member",
+    "chapter": "Pune",
+    "memberType": "member",
+    "status": "active",
+    "approvalStatus": "approved",
+    "totalKilometers": {
+      "$numberInt": "0"
+    },
+    "ridesCount": {
+      "$numberInt": "0"
+    },
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877928789"
+      }
+    },
+    "updatedAt": {
+      "$date": {
+        "$numberLong": "1798883954478"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e9fce8d5bb533b451a"
+    },
+    "id": "90d8049f-971a-4f12-a4d2-97ff1cb1bf06",
+    "accountId": "90d8049f-971a-4f12-a4d2-97ff1cb1bf06",
+    "name": "Dummy Member",
+    "roadName": "",
+    "email": "dummy.member@iltmc.test",
+    "phone": "",
+    "bike": "",
+    "rank": "",
+    "position": "Member",
+    "chapter": "Pune",
+    "memberType": "member",
+    "status": "active",
+    "approvalStatus": "approved",
+    "totalKilometers": {
+      "$numberInt": "0"
+    },
+    "ridesCount": {
+      "$numberInt": "0"
+    },
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877929124"
+      }
+    },
+    "updatedAt": {
+      "$date": {
+        "$numberLong": "1798877929124"
       }
     }
   }

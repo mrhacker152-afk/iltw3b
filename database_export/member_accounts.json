@@ -54,5 +54,89 @@
         "$numberLong": "1798722762871"
       }
     }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e7fce8d5bb533b450f"
+    },
+    "id": "e1758eb7-c56d-44fc-a472-0ead01edc937",
+    "email": "dummy.president@iltmc.test",
+    "password": "$2b$12$00LEMZVjoLIPeM6RN8mF6u59FKA6BZSxrMteY9R5IgGn57rHliFxC",
+    "approvalStatus": "approved",
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877927326"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e7fce8d5bb533b4511"
+    },
+    "id": "431bc90c-5c1a-481c-aa19-fc956960c3e8",
+    "email": "dummy.vicepresident@iltmc.test",
+    "password": "$2b$12$7jmN9Q.Ix2wEzHt89a.GeeNJxzY50cV/FpZ1N/9Pr3h5mOkW6rFKW",
+    "approvalStatus": "approved",
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877927673"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e8fce8d5bb533b4513"
+    },
+    "id": "81ab60b2-1709-4d23-90b8-236a99734884",
+    "email": "dummy.secretary@iltmc.test",
+    "password": "$2b$12$sAexBMbm8zeq9PejQNaoo.PB8x2HKsh1WCta7tdsmkTwMaJ8S7xLK",
+    "approvalStatus": "approved",
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877928017"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e8fce8d5bb533b4515"
+    },
+    "id": "c8cf9a3e-f1ac-4fa0-8470-7b3133767219",
+    "email": "dummy.assistantsecretary@iltmc.test",
+    "password": "$2b$12$G0XLGsEClrF/h8tpLAXXW.UL01s4R6JymwQu07lm5UAXOpQCF9oT6",
+    "approvalStatus": "approved",
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877928374"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e8fce8d5bb533b4517"
+    },
+    "id": "9f54be31-d16c-457f-9042-e3f4c0484517",
+    "email": "dummy.treasurer@iltmc.test",
+    "password": "$2b$12$k5OhDGnJSfDSmZezh3JIJ.YX4B9S0XwfX5QuIM2R/bceJ6ezKAzx2",
+    "approvalStatus": "approved",
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877928787"
+      }
+    }
+  },
+  {
+    "_id": {
+      "$oid": "6b38b2e9fce8d5bb533b4519"
+    },
+    "id": "90d8049f-971a-4f12-a4d2-97ff1cb1bf06",
+    "email": "dummy.member@iltmc.test",
+    "password": "$2b$12$cRoLqEGU6UPfKelh0VjlS.BBgSdAD0kl5epbvwwuvNEtmcQu9BCcq",
+    "approvalStatus": "approved",
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798877929121"
+      }
+    }
   }
 ]

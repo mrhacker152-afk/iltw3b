@@ -1,0 +1,24 @@
+[
+  {
+    "_id": {
+      "$oid": "6b38ca76efbcc56d525d33cd"
+    },
+    "id": "f48d8670-1439-47cb-8e5a-a00074302165",
+    "year": {
+      "$numberInt": "2027"
+    },
+    "status": "draft",
+    "createdBy": "2f81d35b-9d3c-4523-ab72-19c81ff63e85",
+    "createdByName": "Super Admin",
+    "createdAt": {
+      "$date": {
+        "$numberLong": "1798883958522"
+      }
+    },
+    "updatedAt": {
+      "$date": {
+        "$numberLong": "1798883958522"
+      }
+    }
+  }
+]
